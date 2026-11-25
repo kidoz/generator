@@ -288,17 +288,78 @@ TEST_CASE("SH-2 signed multiplication writes MACH and MACL", "[sh2]")
   CHECK(cpu.macl() == 0xFFFFFFFE);
 }
 
-TEST_CASE("SH-2 reports illegal opcodes without executing them", "[sh2]")
+TEST_CASE("SH-2 undefined opcodes enter general illegal exception", "[sh2]")
 {
   auto bus = make_bus();
   put16(bus, 0x100, 0xFFFF);
+  put32(bus, 0x10, 0x300);
   Sh2 cpu(bus);
   cpu.reset();
-  run(cpu, 1);
-  CHECK(cpu.fault() == Sh2::Fault::IllegalOpcode);
-  const auto pc = cpu.pc();
-  run(cpu, 4);
-  CHECK(cpu.pc() == pc);
+  cpu.set_r(15, 0x1000);
+  cpu.set_sr(0x30);
+  CHECK(cpu.step() == 8);
+  CHECK(cpu.pc() == 0x300);
+  CHECK(cpu.sr() == 0x30);
+  CHECK(cpu.r(15) == 0xFF8);
+  CHECK(bus.read32(0xFF8) == 0x100);
+  CHECK(bus.read32(0xFFC) == 0x30);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 PC-rewriting delay slots enter slot-illegal exception",
+          "[sh2]")
+{
+  constexpr std::array<uint16_t, 13> opcodes{
+      0x442B, 0x440B, 0xA000, 0xB000, 0x000B, 0x002B, 0x8900,
+      0x8B00, 0xC300, 0x8F00, 0x8D00, 0x0403, 0x0423,
+  };
+  for (const uint16_t op : opcodes) {
+    INFO(op);
+    auto bus = make_bus();
+    put16(bus, 0x100, 0xA002);
+    put16(bus, 0x102, op);
+    put32(bus, 0x1018, 0x300);
+    Sh2 cpu(bus);
+    cpu.reset();
+    auto configured = cpu.save();
+    configured.vbr = 0x1000;
+    configured.pr = 0x200;
+    cpu.restore(configured);
+    cpu.set_r(4, 0x200);
+    cpu.set_r(15, 0x1000);
+    cpu.set_sr(0x30);
+    REQUIRE(cpu.step() == 2);
+    CHECK(cpu.step() == 8);
+    CHECK(cpu.pc() == 0x300);
+    CHECK(cpu.sr() == 0x30);
+    CHECK(cpu.r(15) == 0xFF8);
+    CHECK(bus.read32(0xFF8) == 0x108);
+    CHECK(bus.read32(0xFFC) == 0x30);
+    CHECK(cpu.fault() == Sh2::Fault::None);
+  }
+}
+
+TEST_CASE("SH-2 undefined delay slots enter slot-illegal exception", "[sh2]")
+{
+  auto bus = make_bus();
+  put16(bus, 0x100, 0xA002);
+  put16(bus, 0x102, 0xFFFF);
+  put32(bus, 0x1018, 0x300);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  cpu.restore(configured);
+  cpu.set_r(15, 0x1000);
+  cpu.set_sr(0x30);
+  REQUIRE(cpu.step() == 2);
+  CHECK(cpu.step() == 8);
+  CHECK(cpu.pc() == 0x300);
+  CHECK(cpu.sr() == 0x30);
+  CHECK(cpu.r(15) == 0xFF8);
+  CHECK(bus.read32(0xFF8) == 0x108);
+  CHECK(bus.read32(0xFFC) == 0x30);
+  CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
 TEST_CASE("SH-2 post-increment and pre-decrement accesses preserve width",
@@ -919,17 +980,11 @@ TEST_CASE("SH-2 step reports base instruction execution states", "[sh2]")
     CHECK(cpu.step() == 1);
     CHECK(cpu.pc() == 0x104);
   }
-  SECTION("a faulted CPU consumes no further states")
-  {
-    put16(bus, 0x100, 0xFFFF);
-    CHECK(cpu.step() == 1);
-    CHECK(cpu.step() == 0);
-  }
-  CHECK((cpu.fault() == Sh2::Fault::None ||
-         cpu.fault() == Sh2::Fault::IllegalOpcode));
+  CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
-TEST_CASE("SH-2 delayed branches fetch destinations during their slots", "[sh2]")
+TEST_CASE("SH-2 delayed branches fetch destinations during their slots",
+          "[sh2]")
 {
   auto bus = make_bus();
   Sh2 cpu(bus);
@@ -1210,10 +1265,12 @@ TEST_CASE("SH-2 branch and exception overruns fetch and wait in program order",
     REQUIRE(cpu.step() == 2);
     cpu.set_sr(0);
     REQUIRE(cpu.request_interrupt(0x40, 1));
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x104);
     bus.read32_addresses.clear();
     CHECK(cpu.step() == 11);
     REQUIRE(bus.read32_addresses.size() == 2);
-    CHECK(bus.read32_addresses[0] == 0x100);
+    CHECK(bus.read32_addresses[0] == 0x104);
     CHECK(bus.read32_addresses[1] == 0x1100);
   }
 
@@ -1275,6 +1332,7 @@ TEST_CASE("SH-2 interrupts honor masks and unwind nested entries", "[sh2]")
   auto bus = make_bus();
   put16(bus, 0x100, 0x452E);
   put16(bus, 0x102, 0x0009);
+  put16(bus, 0x104, 0x0009);
   put16(bus, 0x300, 0x002B);
   put16(bus, 0x302, 0x0009);
   put16(bus, 0x400, 0x002B);
@@ -1289,11 +1347,13 @@ TEST_CASE("SH-2 interrupts honor masks and unwind nested entries", "[sh2]")
   cpu.set_sr(0x30);
   CHECK_FALSE(cpu.request_interrupt(0x40, 3));
   CHECK(cpu.request_interrupt(0x40, 4));
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == 0x104);
   CHECK(cpu.step() == 9);
   CHECK(cpu.pc() == 0x300);
   CHECK(cpu.sr() == 0x40);
   CHECK(cpu.r(15) == 0x7FF8);
-  CHECK(bus.read32(0x7FF8) == 0x102);
+  CHECK(bus.read32(0x7FF8) == 0x104);
   CHECK(bus.read32(0x7FFC) == 0x30);
   CHECK_FALSE(cpu.request_interrupt(0x41, 4));
   CHECK(cpu.request_interrupt(0x41, 5));
@@ -1310,9 +1370,71 @@ TEST_CASE("SH-2 interrupts honor masks and unwind nested entries", "[sh2]")
   CHECK(cpu.step() == 4);
   CHECK(cpu.sr() == 0x30);
   CHECK(cpu.step() == 1);
-  CHECK(cpu.pc() == 0x102);
+  CHECK(cpu.pc() == 0x104);
   CHECK(cpu.r(15) == 0x8000);
   CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 interrupt-disabled instructions defer pending interrupts",
+          "[sh2]")
+{
+  auto bus = make_bus();
+  put16(bus, 0x100, 0x450E);
+  put16(bus, 0x102, 0x0009);
+  put16(bus, 0x104, 0x0009);
+  put32(bus, 0x1100, 0x300);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  cpu.restore(configured);
+  cpu.set_sr(0);
+  cpu.set_r(5, 0);
+  cpu.set_r(15, 0x1000);
+  REQUIRE(cpu.step() == 1);
+  CHECK(cpu.pc() == 0x102);
+  REQUIRE(cpu.request_interrupt(0x40, 4));
+
+  const auto saved = cpu.save();
+  Sh2 restored(bus);
+  restored.restore(saved);
+  CHECK(cpu.step() == 1);
+  CHECK(restored.step() == 1);
+  CHECK(cpu.pc() == 0x104);
+  CHECK(restored.pc() == 0x104);
+  CHECK(cpu.step() == 9);
+  CHECK(restored.step() == 9);
+  CHECK(cpu.pc() == 0x300);
+  CHECK(restored.pc() == 0x300);
+  CHECK(cpu.sr() == 0x40);
+  CHECK(restored.sr() == 0x40);
+  CHECK(bus.read32(0xFF8) == 0x104);
+  CHECK(bus.read32(0xFFC) == 0);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+  CHECK(restored.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 register transfers cover every interrupt-disabled encoding",
+          "[sh2]")
+{
+  constexpr std::array<uint16_t, 24> opcodes{
+      0x0002, 0x0012, 0x0022, 0x000A, 0x001A, 0x002A, 0x4002, 0x4012,
+      0x4022, 0x4003, 0x4013, 0x4023, 0x4006, 0x4016, 0x4026, 0x4007,
+      0x4017, 0x4027, 0x400A, 0x401A, 0x402A, 0x400E, 0x401E, 0x402E,
+  };
+  for (const uint16_t op : opcodes) {
+    INFO(op);
+    auto bus = make_bus();
+    put16(bus, 0x100, op);
+    put16(bus, 0x102, 0x0009);
+    Sh2 cpu(bus);
+    cpu.reset();
+    cpu.set_r(0, 0x300);
+    cpu.set_r(15, 0x1000);
+    cpu.step();
+    CHECK(cpu.save().interrupt_block == 1);
+    CHECK(cpu.fault() == Sh2::Fault::None);
+  }
 }
 
 TEST_CASE("SH-2 interrupt entry waits for a delayed branch to complete",
@@ -2291,13 +2413,16 @@ TEST_CASE("SH-2 NMI ignores masks and preserves pending state", "[sh2]")
   REQUIRE(Sh2::valid_saved_state(pending));
   CHECK(pending.pending_vector == 11);
   CHECK(pending.pending_level == 16);
+  CHECK(pending.interrupt_block == 1);
   Sh2 restored(bus);
   restored.restore(pending);
+  CHECK(restored.step() == 1);
+  CHECK(restored.pc() == 0x104);
   CHECK(restored.step() == 9);
   CHECK(restored.pc() == 0x500);
   CHECK(restored.sr() == 0xF0);
   CHECK(restored.r(15) == 0x7FF8);
-  CHECK(bus.read32(0x7FF8) == 0x102);
+  CHECK(bus.read32(0x7FF8) == 0x104);
   CHECK(bus.read32(0x7FFC) == 0xF0);
   CHECK((restored.save().dmac.dmaor & 2) != 0);
   peripheral_write32(restored, bus, 0xFFFFFFB0, 0);
@@ -2308,7 +2433,7 @@ TEST_CASE("SH-2 NMI ignores masks and preserves pending state", "[sh2]")
   put16(bus, restored.pc(), 0x0009);
   restored.invalidate_fetch();
   CHECK(restored.step() == 1);
-  CHECK(restored.pc() == 0x102);
+  CHECK(restored.pc() == 0x104);
   CHECK(restored.r(15) == 0x8000);
   CHECK(restored.fault() == Sh2::Fault::None);
 }

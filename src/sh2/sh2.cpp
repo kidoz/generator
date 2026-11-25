@@ -199,6 +199,59 @@ bool load_use_conflict(uint16_t op, uint8_t destination, uint8_t reg)
   return false;
 }
 
+bool rewrites_pc(uint16_t op)
+{
+  const uint32_t n = (op >> 8) & 0xF;
+  switch (op >> 12) {
+  case 0:
+    return op == 0x000B || op == 0x002B || (op & 0xF0FF) == 0x0003 ||
+           (op & 0xF0FF) == 0x0023;
+  case 4:
+    return (op & 0xF0FF) == 0x400B || (op & 0xF0FF) == 0x402B;
+  case 8:
+    return n == 9 || n == 0xB || n == 0xD || n == 0xF;
+  case 0xA:
+  case 0xB:
+    return true;
+  case 0xC:
+    return n == 3;
+  default:
+    return false;
+  }
+}
+
+bool disables_interrupts(uint16_t op)
+{
+  const uint32_t low = op & 0xF;
+  if ((op >> 12) == 0 && ((op >> 4) & 0xF) < 3)
+    return low == 2 || low == 0xA;
+  if ((op >> 12) != 4)
+    return false;
+  switch (op & 0xFF) {
+  case 0x02:
+  case 0x03:
+  case 0x06:
+  case 0x07:
+  case 0x0A:
+  case 0x0E:
+  case 0x12:
+  case 0x13:
+  case 0x16:
+  case 0x17:
+  case 0x1A:
+  case 0x1E:
+  case 0x22:
+  case 0x23:
+  case 0x26:
+  case 0x27:
+  case 0x2A:
+  case 0x2E:
+    return true;
+  default:
+    return false;
+  }
+}
+
 uint8_t memory_accesses(uint16_t op)
 {
   const uint32_t n = (op >> 8) & 0xF;
@@ -620,6 +673,7 @@ void Sh2::reset()
   m_fetch_ahead = {};
   m_write_buffer = 0;
   m_write_fresh = false;
+  m_interrupt_block = false;
 }
 
 uint16_t Sh2::fetch16()
@@ -703,6 +757,7 @@ void Sh2::branch(uint32_t target, bool link)
 
 uint32_t Sh2::enter_exception(uint8_t vector, uint32_t return_pc, uint8_t level)
 {
+  m_interrupt_block = false;
   m_fetch_valid = 0;
   clear_fetch_ahead();
   m_address_error = false;
@@ -780,6 +835,7 @@ Sh2::RetryState Sh2::retry_state() const
           m_write_buffer,
           m_fetch_ahead,
           m_write_fresh,
+          m_interrupt_block,
           m_bsc.save()};
 }
 
@@ -810,6 +866,7 @@ void Sh2::restore_retry_state(const RetryState &state)
   m_write_buffer = state.write_buffer;
   m_fetch_ahead = state.fetch_ahead;
   m_write_fresh = state.write_fresh;
+  m_interrupt_block = state.interrupt_block;
   m_bsc.restore(state.bsc);
 }
 
@@ -835,7 +892,7 @@ uint32_t Sh2::execute_step()
     const uint32_t exception_cycles = enter_exception(9, m_pc, 0);
     return m_stall_cycles + exception_cycles;
   }
-  if (m_pending_level != 0 && m_delay_slots == 0) {
+  if (m_pending_level != 0 && m_delay_slots == 0 && !m_interrupt_block) {
     const uint8_t vector = m_pending_vector;
     const uint8_t level = m_pending_level;
     m_pending_level = 0;
@@ -844,10 +901,15 @@ uint32_t Sh2::execute_step()
         enter_exception(vector, m_pc, level == 17 ? 0 : level);
     return m_stall_cycles + exception_cycles;
   }
+  m_interrupt_block = false;
   m_stall_cycles = 0;
   const bool was_delayed = m_delay_slots != 0;
   const uint32_t delayed_target = m_branch_target;
   const uint16_t op = fetch16();
+  if (was_delayed && rewrites_pc(op)) {
+    const uint32_t exception_cycles = enter_exception(6, delayed_target, 0);
+    return m_stall_cycles + exception_cycles;
+  }
   if (was_delayed)
     prefetch(delayed_target);
   const uint32_t instruction_pc = m_pc - 2;
@@ -1470,6 +1532,13 @@ uint32_t Sh2::execute_step()
     break;
   }
 
+  if (m_fault == Fault::IllegalOpcode) {
+    m_fault = Fault::None;
+    const uint8_t vector = was_delayed ? 6 : 4;
+    const uint32_t return_pc = was_delayed ? delayed_target : instruction_pc;
+    const uint32_t exception_cycles = enter_exception(vector, return_pc, 0);
+    return m_stall_cycles + exception_cycles;
+  }
   if (was_delayed) {
     m_delay_slots--;
     if (m_delay_slots == 0) {
@@ -1492,6 +1561,8 @@ uint32_t Sh2::execute_step()
   cycles += contention;
   m_load_destination =
       m_address_error ? LoadNone : loaded_destination(op, m_load_register);
+  if (!m_address_error && disables_interrupts(op))
+    m_interrupt_block = true;
   if (m_address_error) {
     m_multiplier = MultiplyNone;
     m_multiplier_gap = 0;

@@ -87,6 +87,7 @@ public:
     uint32_t fetch_data = 0;
     uint32_t write_buffer = 0;
     std::array<FetchAheadState, 2> fetch_ahead{};
+    uint8_t interrupt_block = 0;
     Sh2Bsc::SavedState bsc{};
   };
 
@@ -233,6 +234,7 @@ public:
             m_fetch_data,
             m_write_buffer,
             m_fetch_ahead,
+            m_interrupt_block,
             m_bsc.save()};
   }
   void restore(const SavedState &state)
@@ -265,6 +267,7 @@ public:
     m_fetch_data = state.fetch_data;
     m_write_buffer = state.write_buffer;
     m_fetch_ahead = state.fetch_ahead;
+    m_interrupt_block = state.interrupt_block;
     m_bsc.restore(state.bsc);
   }
   static bool valid_saved_state(const SavedState &state)
@@ -272,9 +275,10 @@ public:
     return state.fault <= (uint8_t)Fault::IllegalOpcode &&
            state.load_destination <= 7 && state.load_register <= 15 &&
            state.multiplier <= 4 && state.delay_slots <= 1 &&
-           state.multiplier_gap <= 15 && state.fetch_valid <= 1 &&
-           (state.fetch_address & 3) == 0 && state.write_buffer <= 0xFFFF &&
-           state.fetch_ahead[0].valid <= 1 && state.fetch_ahead[1].valid <= 1 &&
+           state.interrupt_block <= 1 && state.multiplier_gap <= 15 &&
+           state.fetch_valid <= 1 && (state.fetch_address & 3) == 0 &&
+           state.write_buffer <= 0xFFFF && state.fetch_ahead[0].valid <= 1 &&
+           state.fetch_ahead[1].valid <= 1 &&
            (state.fetch_ahead[0].address & 3) == 0 &&
            (state.fetch_ahead[1].address & 3) == 0 &&
            state.pending_level <= 17 &&
@@ -316,6 +320,7 @@ private:
     uint32_t write_buffer = 0;
     std::array<FetchAheadState, 2> fetch_ahead{};
     bool write_fresh = false;
+    bool interrupt_block = false;
     Sh2Bsc::SavedState bsc{};
   };
 
@@ -378,6 +383,7 @@ private:
   std::array<FetchAheadState, 2> m_fetch_ahead{};
   uint32_t m_write_buffer = 0;
   bool m_write_fresh = false;
+  bool m_interrupt_block = false;
 };
 
 }  // namespace generator
