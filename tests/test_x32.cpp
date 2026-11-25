@@ -419,6 +419,62 @@ std::vector<uint8_t> make_x32_video_rom()
 
 }  // namespace
 
+TEST_CASE("X32 adapter reset-enable survives byte and word writes",
+          "[x32][startup]")
+{
+  X32 device({}, {}, {});
+  device.power_on();
+  CHECK(read_main(device, 0xA15100) == 0x0080);
+
+  write_main(device, 0xA15100, 0);
+  CHECK(read_main(device, 0xA15100) == 0x0080);
+  write_main(device, 0xA15100, 0xFFFF);
+  CHECK(read_main(device, 0xA15100) == 0x8083);
+
+  // A low-byte write must preserve FM; an upper-byte write preserves RES/ADEN.
+  REQUIRE(device.main_bus().write(0xA15100, 0x0303, false, true) == 0);
+  CHECK(read_main(device, 0xA15100) == 0x8083);
+  REQUIRE(device.main_bus().write(0xA15100, 0, true, false) == 0);
+  CHECK(read_main(device, 0xA15100) == 0x0083);
+  REQUIRE(device.main_bus().write(0xA15100, 0, false, true) == 0);
+  CHECK(read_main(device, 0xA15100) == 0x0080);
+}
+
+TEST_CASE("Machine 68000 startup polling releases both SH-2s", "[x32][startup]")
+{
+  auto rom = make_x32_video_rom();
+  // LEA $A10000,A5; BTST.B #7,$5101(A5); BEQ back to the test;
+  // MOVE.B #3,$5101(A5); MOVEQ #42,D0; BRA to itself.
+  const std::array<uint16_t, 11> program{0x4BF9, 0x00A1, 0x0000, 0x082D,
+                                         0x0007, 0x5101, 0x67F8, 0x1B7C,
+                                         0x0003, 0x5101, 0x702A};
+  for (size_t i = 0; i < program.size(); i++)
+    put16(rom, 0x200 + i * 2, program[i]);
+  put16(rom, 0x200 + program.size() * 2, 0x60FE);
+
+  std::vector<uint8_t> master(0x400, 0);
+  std::vector<uint8_t> slave(0x400, 0);
+  for (auto *boot : {&master, &slave}) {
+    put32(*boot, 0, 0x100);
+    put32(*boot, 4, 0x0603F000);
+    put16(*boot, 0x102, 0xAFFE);
+    put16(*boot, 0x104, 0x0009);
+  }
+  put16(master, 0x100, 0xE12A);  // MOV #42,R1
+  put16(slave, 0x100, 0xE52B);   // MOV #43,R5
+  Machine machine(std::make_unique<NullAudio>(), std::make_unique<NullVideo>(),
+                  std::make_shared<NullLogger>());
+  machine.attach_x32(std::make_unique<X32>(rom, master, slave));
+  REQUIRE(machine.load_rom_mem(rom, "x32_startup.bin"));
+  machine.run_frame();
+
+  CHECK_FALSE(machine.halted());
+  CHECK(machine.cpu().d(0) == 42);
+  CHECK(read_main(*machine.x32_debug(), 0xA15100) == 0x0083);
+  CHECK(machine.x32_debug()->master().r(1) == 42);
+  CHECK(machine.x32_debug()->slave().r(5) == 43);
+}
+
 TEST_CASE("X32 shares video registers palette and framebuffers", "[x32]")
 {
   std::vector<uint8_t> cartridge;

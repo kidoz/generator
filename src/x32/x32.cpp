@@ -36,7 +36,8 @@ void X32::power_on()
 {
   m_sdram.fill(0);
   m_communication.fill(0);
-  m_adapter_control = 0;
+  // REN is hardware status: the attached adapter is ready for reset release.
+  m_adapter_control = 0x80;
   m_bank = 0;
   m_cmd_master = false;
   m_cmd_slave = false;
@@ -260,7 +261,8 @@ void X32::main_write(uint32_t addr, uint16_t value)
   }
   if (addr == 0xA15100) {
     const uint16_t old = m_adapter_control;
-    m_adapter_control = value & 0x8083;
+    // REN (bit 7) is read-only; only FM, RES and ADEN are writable.
+    m_adapter_control = (old & 0x80) | (value & 0x8003);
     if (!(old & 2) && (value & 2)) {
       m_clock_accumulator = 0;
       m_bus_lease_cycles = 0;
@@ -495,8 +497,15 @@ int X32::MainBus::read(uint32_t addr, bool, bool, uint16_t *out)
   return 0;
 }
 
-int X32::MainBus::write(uint32_t addr, uint16_t data, bool, bool)
+int X32::MainBus::write(uint32_t addr, uint16_t data, bool upper, bool lower)
 {
+  if (addr == 0xA15100) {
+    const uint16_t old = m_owner.main_read(addr);
+    if (!upper)
+      data = (data & 0x00FF) | (old & 0xFF00);
+    if (!lower)
+      data = (data & 0xFF00) | (old & 0x00FF);
+  }
   m_owner.main_write(addr, data);
   return 0;
 }
