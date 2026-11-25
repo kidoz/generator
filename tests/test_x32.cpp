@@ -81,12 +81,11 @@ bool advance_until(X32 &device, Predicate predicate, uint64_t limit = 5000)
 
 void release_bus_lease(X32 &device)
 {
-  REQUIRE(advance_until(
-      device, [&] {
-        const auto &base = device.base_state();
-        return base.bus_lease_cycles == 0 && base.bus_handoff_cycles == 0 &&
-               base.bus_lease_owner == 2;
-      }));
+  REQUIRE(advance_until(device, [&] {
+    const auto &base = device.base_state();
+    return base.bus_lease_cycles == 0 && base.bus_handoff_cycles == 0 &&
+           base.bus_lease_owner == 2;
+  }));
 }
 
 [[gnu::noinline]] uint32_t bus_lease_cycles(const X32 &device)
@@ -1083,8 +1082,9 @@ TEST_CASE("Machine soft reset delivers VRES to both SH-2s", "[x32]")
       machine.debug_advance_mclk(1);
     REQUIRE(predicate());
   };
-  advance_machine(
-      [&] { return device->master().pc() == 0x402 && device->slave().pc() == 0x500; });
+  advance_machine([&] {
+    return device->master().pc() == 0x402 && device->slave().pc() == 0x500;
+  });
   CHECK(device->master().pc() == 0x402);
   CHECK(device->slave().pc() == 0x500);
   device->slave_bus().write16(0x20004014, 0);
@@ -1539,7 +1539,8 @@ TEST_CASE("X32 shared memory leases delay the peer and restore continuation",
     REQUIRE(restore_x32_state(restored, *parsed));
     CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
     REQUIRE(advance_until(device, [&] { return device.slave().r(5) == 5; }));
-    REQUIRE(advance_until(restored, [&] { return restored.slave().r(5) == 5; }));
+    REQUIRE(
+        advance_until(restored, [&] { return restored.slave().r(5) == 5; }));
     device.advance_mclk(3);
     restored.advance_mclk(3);
     CHECK(device.master().pc() == master_pc + 2);
@@ -1553,8 +1554,7 @@ TEST_CASE("X32 shared peripheral leases delay peers and restore continuation",
           "[x32]")
 {
   constexpr std::array<uint32_t, 6> addresses{
-      0x20004020, 0x20004030, 0x20004100,
-      0x20004200, 0x24000000, 0x20A15114,
+      0x20004020, 0x20004030, 0x20004100, 0x20004200, 0x24000000, 0x20A15114,
   };
   for (const uint32_t address : addresses) {
     INFO(address);
@@ -1594,7 +1594,8 @@ TEST_CASE("X32 shared peripheral leases delay peers and restore continuation",
     restored.power_on();
     REQUIRE(restore_x32_state(restored, *parsed));
     CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
-    REQUIRE(advance_until(device, [&] { return device.slave().pc() >= 0x102; }));
+    REQUIRE(
+        advance_until(device, [&] { return device.slave().pc() >= 0x102; }));
     REQUIRE(advance_until(restored,
                           [&] { return restored.slave().pc() >= 0x102; }));
     CHECK(serialize_x32_state(save_x32_state(device)) ==
@@ -1710,9 +1711,8 @@ TEST_CASE("X32 refresh waits for the bus cycle and restores recovery timing",
   CHECK(bus_lease_cycles(device) != 0);
   CHECK_FALSE(device.slave_bus().can_access(0x06000000, false));
 
-  REQUIRE(advance_until(device, [&] {
-    return device.base_state().bus_refresh_cycles != 0;
-  }));
+  REQUIRE(advance_until(
+      device, [&] { return device.base_state().bus_refresh_cycles != 0; }));
   CHECK(device.base_state().bus_refresh_cycles == 5);
   CHECK(device.base_state().bus_refresh_owner == 0);
   CHECK(bus_owner(device) == 2);
@@ -1871,12 +1871,10 @@ TEST_CASE("X32 self-refresh release delays commands and auto-refresh", "[x32]")
   CHECK(restored.master().refresh_pending());
   CHECK(device.base_state().bus_refresh_cycles == 0);
   CHECK(restored.base_state().bus_refresh_cycles == 0);
-  REQUIRE(advance_until(device, [&] {
-    return device.base_state().bus_refresh_cycles != 0;
-  }));
-  REQUIRE(advance_until(restored, [&] {
-    return restored.base_state().bus_refresh_cycles != 0;
-  }));
+  REQUIRE(advance_until(
+      device, [&] { return device.base_state().bus_refresh_cycles != 0; }));
+  REQUIRE(advance_until(
+      restored, [&] { return restored.base_state().bus_refresh_cycles != 0; }));
   CHECK(device.base_state().bus_refresh_owner == 0);
   CHECK(restored.base_state().bus_refresh_owner == 0);
   CHECK(serialize_x32_state(save_x32_state(device)) ==
@@ -1932,8 +1930,7 @@ TEST_CASE("X32 idle shared-bus requests wait for BACK and drive phases",
 }
 
 
-TEST_CASE("X32 BREQ BACK handoff exposes half-clock grant phases",
-          "[x32]")
+TEST_CASE("X32 BREQ BACK handoff exposes half-clock grant phases", "[x32]")
 {
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
@@ -1971,7 +1968,8 @@ TEST_CASE("X32 BREQ BACK handoff exposes half-clock grant phases",
   REQUIRE(restore_x32_state(*restored, *parsed));
   CHECK(serialize_x32_state(save_x32_state(*restored)) == saved);
   REQUIRE(advance_until(*device, [&] { return bus_handoff(*device) == 2; }));
-  REQUIRE(advance_until(*restored, [&] { return bus_handoff(*restored) == 2; }));
+  REQUIRE(
+      advance_until(*restored, [&] { return bus_handoff(*restored) == 2; }));
   CHECK(bus_owner(*device) == 1);
   CHECK(device->slave_bus().can_access(0x06000000, false));
   CHECK(restored->slave_bus().can_access(0x06000000, false));
@@ -1990,17 +1988,18 @@ TEST_CASE("X32 BREQ BACK handoff exposes half-clock grant phases",
   CHECK(driving->slave_bus().can_access(0x06000000, false));
   CHECK(serialize_x32_state(save_x32_state(*driving)) == driving_saved);
   REQUIRE(advance_until(*device, [&] { return bus_handoff(*device) == 0; }));
-  REQUIRE(advance_until(*restored, [&] { return bus_handoff(*restored) == 0; }));
+  REQUIRE(
+      advance_until(*restored, [&] { return bus_handoff(*restored) == 0; }));
   CHECK(device->slave_bus().read32(0x06000000) == 0);
   CHECK(restored->slave_bus().read32(0x06000000) == 0);
-  REQUIRE(advance_until(
-      *device, [&] { return bus_handoff(*device) == 1; }));
-  REQUIRE(advance_until(
-      *restored, [&] { return bus_handoff(*restored) == 1; }));
+  REQUIRE(advance_until(*device, [&] { return bus_handoff(*device) == 1; }));
+  REQUIRE(
+      advance_until(*restored, [&] { return bus_handoff(*restored) == 1; }));
   CHECK(bus_requester(*device) == 0);
   CHECK(bus_requester(*restored) == 0);
   REQUIRE(advance_until(*device, [&] { return bus_handoff(*device) == 2; }));
-  REQUIRE(advance_until(*restored, [&] { return bus_handoff(*restored) == 2; }));
+  REQUIRE(
+      advance_until(*restored, [&] { return bus_handoff(*restored) == 2; }));
   CHECK(bus_owner(*device) == 0);
   CHECK(bus_owner(*restored) == 0);
   CHECK(device->master_bus().can_access(0x06000000, false));

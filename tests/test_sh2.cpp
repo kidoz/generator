@@ -198,7 +198,7 @@ TEST_CASE("SH-2 reset loads the program counter before the stack pointer",
   FlatBus bus;
   put32(bus, 0, 0x140);
   put32(bus, 4, 0x06040000);
-  put16(bus, 0x140, 0xE12A); // MOV #42,R1 at the boot entry point
+  put16(bus, 0x140, 0xE12A);  // MOV #42,R1 at the boot entry point
   Sh2 cpu(bus);
   cpu.reset();
 
@@ -2776,7 +2776,7 @@ TEST_CASE("SH-2 SCI DMA requests clear after each cycle-steal transfer",
   peripheral_write32(cpu, bus, 0xFFFFFF84, 0x400);
   peripheral_write32(cpu, bus, 0xFFFFFF88, 2);
   peripheral_write32(cpu, bus, 0xFFFFFFB0, 1);
-    peripheral_write32(cpu, bus, 0xFFFFFF8C, 0x5001);
+  peripheral_write32(cpu, bus, 0xFFFFFF8C, 0x5001);
   cpu.set_module_request(0, true);
   peripheral_nops(cpu, bus, 2);
   CHECK(bus.memory[0x400] == 0x11);
@@ -2998,7 +2998,8 @@ TEST_CASE("SH-2 instruction fetch pays miss cost once per cached line", "[sh2]")
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
-TEST_CASE("SH-2 memory accesses split contending instruction fetch slots", "[sh2]")
+TEST_CASE("SH-2 memory accesses split contending instruction fetch slots",
+          "[sh2]")
 {
   auto bus = make_bus();
   Sh2 cpu(bus);
@@ -3203,7 +3204,8 @@ TEST_CASE("SH-2 cached non-contending IF fills before the memory access",
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
-TEST_CASE("SH-2 immediate consumers pay the memory load pipeline penalty", "[sh2]")
+TEST_CASE("SH-2 immediate consumers pay the memory load pipeline penalty",
+          "[sh2]")
 {
   auto bus = make_bus();
   Sh2 cpu(bus);
@@ -3229,7 +3231,8 @@ TEST_CASE("SH-2 immediate consumers pay the memory load pipeline penalty", "[sh2
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
-TEST_CASE("SH-2 multiplier contention resets after an unrelated instruction", "[sh2]")
+TEST_CASE("SH-2 multiplier contention resets after an unrelated instruction",
+          "[sh2]")
 {
   auto bus = make_bus();
   Sh2 cpu(bus);
@@ -3341,7 +3344,8 @@ TEST_CASE("SH-2 write buffer drains across cached fetches and restore", "[sh2]")
   CHECK(restored.fault() == Sh2::Fault::None);
 }
 
-TEST_CASE("SH-2 long multiplier contention decays across unrelated slots", "[sh2]")
+TEST_CASE("SH-2 long multiplier contention decays across unrelated slots",
+          "[sh2]")
 {
   auto bus = make_bus();
   Sh2 cpu(bus);
