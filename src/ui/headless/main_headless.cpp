@@ -399,6 +399,8 @@ static void print_usage(const char *progname)
   printf("  -f, --frames N      Run N frames (default: %d)\n", DEFAULT_FRAMES);
   printf("  -l, --load-state F  Load state from file before running\n");
   printf("  -s, --save-state F  Save state to file after running\n");
+  printf("  --x32-master-boot F Master SH-2 boot ROM for a 32X cartridge\n");
+  printf("  --x32-slave-boot F  Slave SH-2 boot ROM for a 32X cartridge\n");
   printf(
       "  -D, --dump-audio F  Dump rendered audio to a 16-bit stereo WAV and\n");
   printf("                      print a checksum (deterministic; for A/B "
@@ -458,12 +460,18 @@ int main(int argc, char *argv[])
   const char *press_input = nullptr;
   const char *dump_frames = nullptr;
   const char *zram_log = nullptr;
+  const char *x32_master_boot = nullptr;
+  const char *x32_slave_boot = nullptr;
   int dump_video_hash = 0;
   int dump_state_hash = 0;
   int hash_per_frame = 0;
   int hash_state_per_frame = 0;
   unsigned int num_frames = DEFAULT_FRAMES;
   int opt;
+  enum {
+    X32_MASTER_BOOT = 1000,
+    X32_SLAVE_BOOT
+  };
 
   const struct option long_options[] = {
       {"help", no_argument, 0, 'h'},
@@ -479,6 +487,8 @@ int main(int argc, char *argv[])
       {"press-input", required_argument, 0, 'P'},
       {"dump-frames", required_argument, 0, 'F'},
       {"zram-log", required_argument, 0, 'Z'},
+      {"x32-master-boot", required_argument, 0, X32_MASTER_BOOT},
+      {"x32-slave-boot", required_argument, 0, X32_SLAVE_BOOT},
       {"dump-video-hash", no_argument, &dump_video_hash, 1},
       {"dump-state-hash", no_argument, &dump_state_hash, 1},
       {"hash-per-frame", no_argument, &hash_per_frame, 1},
@@ -527,6 +537,12 @@ int main(int argc, char *argv[])
     case 'Z':
       zram_log = optarg;
       break;
+    case X32_MASTER_BOOT:
+      x32_master_boot = optarg;
+      break;
+    case X32_SLAVE_BOOT:
+      x32_slave_boot = optarg;
+      break;
     case 'V':
       verbose_mode = 1;
       break;
@@ -549,6 +565,16 @@ int main(int argc, char *argv[])
     return 1;
   }
   rom_file = argv[optind];
+
+  MediaLoadOptions media_options;
+  if ((x32_master_boot == nullptr) != (x32_slave_boot == nullptr)) {
+    std::cerr << "Error: --x32-master-boot and --x32-slave-boot must be "
+                 "provided together\n";
+    return 1;
+  }
+  if (x32_master_boot != nullptr) {
+    media_options.x32_firmware = X32Firmware{x32_master_boot, x32_slave_boot};
+  }
 
   if (!quiet_mode) {
     print_version();
@@ -580,13 +606,16 @@ int main(int argc, char *argv[])
 
     auto core = std::make_unique<EmulatorCore>(
         std::move(audio), std::move(video), std::make_shared<HeadlessLogger>());
-    auto res = core->load_rom(rom_file);
+    auto res = core->load_media(rom_file, media_options);
     if (!res) {
       std::cerr << "Error: Failed to load ROM: " << res.error() << "\n";
       return 1;
     }
 
     if (!quiet_mode) {
+      printf("System: %s\n", system_name(core->media_info().system));
+      printf("Video mode: %s (%u Hz)\n", core->video_mode() ? "PAL" : "NTSC",
+             core->framerate());
       const t_cartinfo *info = core->rom_info();
       if (info != nullptr) {
         printf("Loaded: %s\n", info->name_overseas[0] ? info->name_overseas
