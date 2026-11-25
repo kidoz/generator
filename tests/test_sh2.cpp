@@ -1914,6 +1914,51 @@ TEST_CASE("SH-2 DMAC channel 1 transfers 16-byte units", "[sh2]")
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
+TEST_CASE("SH-2 final 16-byte DMA blocks read four source longwords", "[sh2]")
+{
+  auto bus = make_bus();
+  put32(bus, 0x300, 0x01234567);
+  put32(bus, 0x304, 0x89ABCDEF);
+  put32(bus, 0x308, 0x10203040);
+  put32(bus, 0x30C, 0x50607080);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  auto &channel = configured.dmac.channels[0];
+  channel.sar = 0x300;
+  channel.dar = 0x500;
+  channel.tcr = 2;
+  channel.chcr = 0x5E05;
+  configured.dmac.dmaor = 1;
+  cpu.restore(configured);
+  for (uint32_t address = 0x100; address <= 0x120; address += 2)
+    put16(bus, address, 0x0009);
+  cpu.invalidate_fetch();
+  bus.read32_addresses.clear();
+
+  run(cpu, 8);
+
+  CHECK(bus.read32(0x500) == 0x01234567);
+  CHECK(bus.read32(0x504) == 0x89ABCDEF);
+  CHECK(bus.read32(0x508) == 0);
+  CHECK(bus.read32(0x50C) == 0);
+  const auto &completed = cpu.save().dmac.channels[0];
+  CHECK(completed.sar == 0x310);
+  CHECK(completed.dar == 0x508);
+  CHECK(completed.tcr == 0);
+  CHECK((completed.chcr & 2) != 0);
+  std::array<uint32_t, 4> source_reads{};
+  for (const uint32_t address : bus.read32_addresses) {
+    if (address >= 0x300 && address < 0x310)
+      source_reads[(address - 0x300) / 4]++;
+  }
+  CHECK(source_reads[0] == 1);
+  CHECK(source_reads[1] == 1);
+  CHECK(source_reads[2] == 1);
+  CHECK(source_reads[3] == 1);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
 TEST_CASE("SH-2 DMAC fixed priority completes channel 0 before channel 1",
           "[sh2]")
 {
@@ -2349,6 +2394,45 @@ TEST_CASE("SH-2 cache control supports ways and purge operations", "[sh2]")
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
+TEST_CASE("SH-2 external DREQ starts after three cycles", "[sh2]")
+{
+  auto bus = make_bus();
+  bus.memory[0x200] = 0x11;
+  bus.memory[0x201] = 0x22;
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  auto &channel = configured.dmac.channels[0];
+  channel.sar = 0x200;
+  channel.dar = 0x400;
+  channel.tcr = 2;
+  channel.chcr = 0x5021;
+  configured.dmac.dmaor = 1;
+  cpu.restore(configured);
+  for (uint32_t address = 0x100; address <= 0x110; address += 2)
+    put16(bus, address, 0x0009);
+  cpu.invalidate_fetch();
+  cpu.set_dreq(0, false);
+  cpu.set_dreq(0, true);
+
+  CHECK(cpu.step() == 1);
+  CHECK(bus.memory[0x400] == 0);
+  CHECK(cpu.step() == 1);
+  CHECK(bus.memory[0x400] == 0);
+  CHECK(cpu.save().dmac.channels[0].tcr == 2);
+  CHECK(cpu.step() == 1);
+  CHECK(bus.memory[0x400] == 0x11);
+  CHECK(bus.memory[0x401] == 0);
+  CHECK(cpu.save().dmac.channels[0].tcr == 1);
+  CHECK(cpu.step() == 1);
+  CHECK(bus.memory[0x401] == 0);
+  CHECK(cpu.step() == 1);
+  CHECK(bus.memory[0x400] == 0x11);
+  CHECK(bus.memory[0x401] == 0x22);
+  CHECK(cpu.save().dmac.channels[0].tcr == 0);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
 TEST_CASE("SH-2 DMAC level DREQ starts only while asserted", "[sh2]")
 {
   auto bus = make_bus();
@@ -2370,7 +2454,7 @@ TEST_CASE("SH-2 DMAC level DREQ starts only while asserted", "[sh2]")
   peripheral_nops(cpu, bus, 4);
   CHECK(bus.read32(0x400) == 0);
   cpu.set_dreq(0, true);
-  peripheral_nops(cpu, bus, 2);
+  peripheral_nops(cpu, bus, 3);
   CHECK(bus.read32(0x400) == 0x11223344);
   peripheral_read32(cpu, bus, 0xFFFFFF88);
   CHECK(cpu.r(3) == 0);
@@ -2414,7 +2498,7 @@ TEST_CASE("SH-2 DMAC edge DREQ consumes one request per transition", "[sh2]")
   cpu.set_dreq(0, false);
   peripheral_nops(cpu, bus, 1);
   cpu.set_dreq(0, true);
-  peripheral_nops(cpu, bus, 2);
+  peripheral_nops(cpu, bus, 3);
   CHECK(bus.read32(0x404) == 0x55667788);
   peripheral_read32(cpu, bus, 0xFFFFFF88);
   CHECK(cpu.r(3) == 0);
@@ -2601,7 +2685,7 @@ TEST_CASE("SH-2 single-address DMA transfers only the memory-side address",
     peripheral_write32(cpu, bus, 0xFFFFFFB0, 1);
     cpu.set_dreq(0, false);
     peripheral_write32(cpu, bus, 0xFFFFFF8C, 0x1809);
-    peripheral_nops(cpu, bus, 1);
+    peripheral_nops(cpu, bus, 2);
     CHECK(bus.device_writes == 1);
     CHECK(bus.device_reads == 0);
     CHECK(bus.device_width == 4);
@@ -2625,7 +2709,7 @@ TEST_CASE("SH-2 single-address DMA transfers only the memory-side address",
     peripheral_write32(cpu, bus, 0xFFFFFFB0, 1);
     cpu.set_dreq(0, false);
     peripheral_write32(cpu, bus, 0xFFFFFF8C, 0x4589);
-    peripheral_nops(cpu, bus, 1);
+    peripheral_nops(cpu, bus, 2);
     CHECK(bus.device_reads == 1);
     CHECK(bus.device_writes == 0);
     CHECK(bus.device_width == 2);

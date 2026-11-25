@@ -1480,7 +1480,9 @@ TEST_CASE("X32 DMAC waits for RV without changing its destination", "[x32]")
   CHECK(device.master().save().dmac.channels[0].tcr == 1);
   CHECK(device.master_bus().read32(0x06000000) == 0x89ABCDEF);
   write_main(device, 0xA15106, 0);
-  device.master().step();
+  REQUIRE(advance_until(device, [&] {
+    return device.master().save().dmac.channels[0].tcr == 0;
+  }));
   CHECK(device.master().save().dmac.channels[0].tcr == 0);
   CHECK(device.master_bus().read32(0x06000000) == 0x11223344);
 }
@@ -1978,10 +1980,27 @@ TEST_CASE("X32 peer bus lease blocks DMAC without changing its transfer",
   CHECK(device.slave().step() == 1);
   CHECK(device.slave().save().dmac.channels[0].tcr == 1);
   CHECK(device.master_bus().read32(0x06000000) == 0x89ABCDEF);
-  REQUIRE(advance_until(device, [&] {
-    return device.slave().save().dmac.channels[0].tcr == 0;
+  const auto saved = serialize_x32_state(save_x32_state(device));
+  const auto parsed = parse_x32_state(saved);
+  REQUIRE(parsed);
+  CHECK(parsed->slave.dmac.channels[0].tcr == 1);
+  CHECK(parsed->base.bus_lease_owner == 0);
+  X32 restored(cartridge, master, slave);
+  restored.power_on();
+  REQUIRE(restore_x32_state(restored, *parsed));
+  CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
+
+  REQUIRE(advance_until(
+      device, [&] { return device.slave().save().dmac.channels[0].tcr == 0; }));
+  REQUIRE(advance_until(restored, [&] {
+    return restored.slave().save().dmac.channels[0].tcr == 0;
   }));
   CHECK(device.slave_bus().read32(0x06000000) == 0x11223344);
+  CHECK(restored.slave_bus().read32(0x06000000) == 0x11223344);
+  device.advance_mclk(3);
+  restored.advance_mclk(3);
+  CHECK(serialize_x32_state(save_x32_state(device)) ==
+        serialize_x32_state(save_x32_state(restored)));
 }
 
 

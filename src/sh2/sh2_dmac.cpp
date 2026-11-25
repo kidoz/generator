@@ -211,6 +211,45 @@ bool Sh2Dmac::transfer(Channel &channel)
       (device_source && !m_cpu.m_bus.can_access(channel.dar, true)) ||
       (!single && !m_cpu.m_bus.can_access(channel.dar, true)))
     return false;
+  if (size == 3) {
+    const uint32_t writes = channel.tcr < 4 ? channel.tcr : 4;
+    const uint32_t destination_mode = (channel.chcr >> 14) & 3;
+    for (uint32_t offset = 0; offset < 4; offset++) {
+      if (!m_cpu.m_bus.can_access(channel.sar + offset * 4, false))
+        return false;
+    }
+    for (uint32_t offset = 0; offset < writes; offset++) {
+      const uint32_t address =
+          adjusted(channel.dar, destination_mode, offset * 4);
+      if (!m_cpu.m_bus.can_access(address, true))
+        return false;
+    }
+    const bool acknowledge_high = (channel.chcr & 0x80) != 0;
+    for (uint32_t offset = 0; offset < 4; offset++) {
+      if (!(channel.chcr & 0x100))
+        m_cpu.m_bus.set_dack(index, true, acknowledge_high);
+      const uint32_t value = m_cpu.bus_read(channel.sar + offset * 4, 4);
+      if (!(channel.chcr & 0x100))
+        m_cpu.m_bus.set_dack(index, false, acknowledge_high);
+      if (offset < writes) {
+        if (channel.chcr & 0x100)
+          m_cpu.m_bus.set_dack(index, true, acknowledge_high);
+        const uint32_t address =
+            adjusted(channel.dar, destination_mode, offset * 4);
+        m_cpu.bus_write(address, 4, value);
+        if (channel.chcr & 0x100)
+          m_cpu.m_bus.set_dack(index, false, acknowledge_high);
+      }
+    }
+    channel.sar += 16;
+    channel.dar = adjusted(channel.dar, destination_mode, writes * 4);
+    channel.tcr -= writes;
+    if (channel.tcr == 0) {
+      channel.chcr |= 2;
+      channel.active = false;
+    }
+    return true;
+  }
   uint32_t value;
   const bool acknowledge_high = (channel.chcr & 0x80) != 0;
   if (single) {
@@ -277,13 +316,14 @@ void Sh2Dmac::advance_channel(Channel &channel, uint32_t &credits)
 {
   if (!channel.active)
     return;
+  const uint32_t transfer_cycles = ((channel.chcr >> 10) & 3) == 3 ? 8 : 2;
   if (channel.unit_cycles > credits) {
     channel.unit_cycles -= credits;
     credits = 0;
     return;
   }
   credits -= channel.unit_cycles;
-  channel.unit_cycles = 2;
+  channel.unit_cycles = transfer_cycles;
   if (!transfer(channel)) {
     channel.unit_cycles = 0;
     credits = 0;
@@ -331,13 +371,18 @@ void Sh2Dmac::advance(uint32_t cycles)
       m_cycle_credit = 0;
       break;
     }
+    const size_t selected_index = selected == &m_channels[0] ? 0 : 1;
     if (!selected->active) {
       selected->active = true;
-      selected->unit_cycles = 2;
+      const bool external = !(selected->chcr & 0x200) &&
+                            m_drcr[selected_index] == 0 &&
+                            ((selected->chcr >> 10) & 3) != 3;
+      selected->unit_cycles = ((selected->chcr >> 10) & 3) == 3 ? 8
+                              : external                        ? 3
+                                                                : 2;
       if (selected->tcr == 0)
         selected->tcr = 0x1000000;
     }
-    const size_t selected_index = selected == &m_channels[0] ? 0 : 1;
     advance_channel(*selected, m_cycle_credit);
     if (round_robin)
       m_next_channel = 1 - selected_index;

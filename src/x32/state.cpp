@@ -536,8 +536,8 @@ void read_base(ChunkReader &r, X32::BaseState &state)
 bool valid_sh2(const Sh2::SavedState &state)
 {
   return Sh2::valid_saved_state(state) && state.dmac.cycle_credit <= 2 &&
-         state.dmac.channels[0].unit_cycles <= 2 &&
-         state.dmac.channels[1].unit_cycles <= 2 &&
+         state.dmac.channels[0].unit_cycles <= 8 &&
+         state.dmac.channels[1].unit_cycles <= 8 &&
          state.divu.remaining_cycles <= 39 && state.frt.clock_accumulator < 128;
 }
 
