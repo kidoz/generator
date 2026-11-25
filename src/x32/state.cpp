@@ -286,6 +286,30 @@ void read_bsc(ChunkReader &r, Sh2Bsc::SavedState &state)
   state.refresh_pending = r.u8() != 0;
 }
 
+void write_bsc_idle(ChunkWriter &w, const Sh2Bsc::SavedState &state)
+{
+  w.u8(state.last_area);
+  w.u8(state.last_read);
+  w.u8(state.access_gap);
+}
+
+void read_bsc_idle(ChunkReader &r, Sh2Bsc::SavedState &state)
+{
+  state.last_area = r.u8();
+  state.last_read = r.u8();
+  state.access_gap = r.u8();
+}
+
+void write_bsc_release(ChunkWriter &w, const Sh2Bsc::SavedState &state)
+{
+  w.u8(state.self_refresh_release);
+}
+
+void read_bsc_release(ChunkReader &r, Sh2Bsc::SavedState &state)
+{
+  state.self_refresh_release = r.u8();
+}
+
 void write_sh2(ChunkWriter &w, const Sh2::SavedState &state)
 {
   write_cache(w, state.cache);
@@ -355,9 +379,8 @@ void write_video(ChunkWriter &w, const X32Video::SavedState &state)
   w.u8(state.hblank ? 1 : 0);
 }
 
-X32Video::SavedState read_video(ChunkReader &r)
+void read_video(ChunkReader &r, X32Video::SavedState &state)
 {
-  X32Video::SavedState state;
   for (auto &framebuffer : state.framebuffers) {
     const auto data = r.bytes(framebuffer.size());
     if (data.size() == framebuffer.size())
@@ -380,7 +403,6 @@ X32Video::SavedState read_video(ChunkReader &r)
   state.pending_buffer = r.u8() != 0;
   state.vblank = r.u8() != 0;
   state.hblank = r.u8() != 0;
-  return state;
 }
 
 void write_pwm(ChunkWriter &w, const X32Pwm::SavedState &state)
@@ -466,15 +488,14 @@ void write_base(ChunkWriter &w, const X32::BaseState &state)
   w.u8(state.dreq_rv ? 1 : 0);
 }
 
-X32::BaseState read_base(ChunkReader &r)
+void read_base(ChunkReader &r, X32::BaseState &state)
 {
-  X32::BaseState state;
   const auto sdram = r.bytes(state.sdram.size());
   if (sdram.size() == state.sdram.size())
     std::copy_n(sdram.data(), sdram.size(), state.sdram.data());
   for (uint16_t &value : state.communication)
     value = r.u16();
-  state.video = read_video(r);
+  read_video(r, state.video);
   state.pwm = read_pwm(r);
   state.clock_accumulator = r.u64();
   state.master_cycles = r.u32();
@@ -510,7 +531,6 @@ X32::BaseState read_base(ChunkReader &r)
   state.fifo_read_byte = r.u8();
   state.dreq_cpu_write = r.u8() != 0;
   state.dreq_rv = r.u8() != 0;
-  return state;
 }
 
 bool valid_sh2(const Sh2::SavedState &state)
@@ -606,6 +626,10 @@ std::vector<uint8_t> serialize_x32_state(const X32State &state)
   write_bsc(w, state.slave.bsc);
   w.u32(state.base.bus_refresh_cycles);
   w.u8(state.base.bus_refresh_owner);
+  write_bsc_idle(w, state.master.bsc);
+  write_bsc_idle(w, state.slave.bsc);
+  write_bsc_release(w, state.master.bsc);
+  write_bsc_release(w, state.slave.bsc);
   return w.take_payload();
 }
 
@@ -620,7 +644,7 @@ parse_x32_state(std::span<const uint8_t> payload)
   state.slave_boot_hash = r.u64();
   state.master_boot_size = r.u32();
   state.slave_boot_size = r.u32();
-  state.base = read_base(r);
+  read_base(r, state.base);
   read_sh2(r, state.master);
   read_sh2(r, state.slave);
   if (r.has(1))
@@ -711,7 +735,11 @@ parse_x32_state(std::span<const uint8_t> payload)
     read_bsc(r, state.master.bsc);
     read_bsc(r, state.slave.bsc);
     legacy_clock = false;
-  } else if (r.remaining() == 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5) {
+  } else if (r.remaining() == 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 ||
+             r.remaining() ==
+                 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 + 6 ||
+             r.remaining() ==
+                 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 + 6 + 2) {
     read_cache_data(r, state.master.cache);
     read_cache_data(r, state.slave.cache);
     read_pipeline(r, state.master);
@@ -729,6 +757,14 @@ parse_x32_state(std::span<const uint8_t> payload)
     read_bsc(r, state.slave.bsc);
     state.base.bus_refresh_cycles = r.u32();
     state.base.bus_refresh_owner = r.u8();
+    if (r.has(6)) {
+      read_bsc_idle(r, state.master.bsc);
+      read_bsc_idle(r, state.slave.bsc);
+    }
+    if (r.has(2)) {
+      read_bsc_release(r, state.master.bsc);
+      read_bsc_release(r, state.slave.bsc);
+    }
     legacy_clock = false;
   } else if (r.remaining() != 0) {
     return std::unexpected("invalid X32 cache data tail");

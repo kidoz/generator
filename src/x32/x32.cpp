@@ -533,6 +533,21 @@ uint32_t X32::access_wait_states(uint32_t addr, bool write) const
   return cycles;
 }
 
+uint8_t X32::self_refresh_owner() const
+{
+  if (m_master.self_refresh_active())
+    return 0;
+  if (m_slave.self_refresh_active())
+    return 1;
+  return 2;
+}
+
+bool X32::self_refresh_blocks(uint32_t addr) const
+{
+  return m_master.self_refresh_blocks(addr) ||
+         m_slave.self_refresh_blocks(addr);
+}
+
 bool X32::sh2_access_allowed(uint32_t addr) const
 {
   addr &= 0xDFFFFFFF;
@@ -551,6 +566,9 @@ bool X32::shared_access_allowed(uint32_t addr, bool master) const
   if (m_bus_refresh_cycles != 0)
     return false;
   const uint8_t requester = master ? 0 : 1;
+  const uint8_t self_refresh = self_refresh_owner();
+  if (self_refresh < 2 && requester != self_refresh)
+    return false;
   if (m_bus_handoff_cycles == 1)
     return false;
   if (m_bus_lease_owner == requester)
@@ -570,11 +588,12 @@ void X32::acquire_shared_access(uint32_t addr, bool write, bool master)
   if (!shared_bus_address(addr))
     return;
   const uint8_t owner = master ? 0 : 1;
+  const Sh2 &cpu = master ? m_master : m_slave;
   m_bus_lease_owner = owner;
-  m_bus_lease_cycles =
-      std::max(m_bus_lease_cycles,
-               access_wait_states(addr, write) + 1 +
-                   (master ? m_master : m_slave).precharge_cycles(addr, write));
+  m_bus_lease_cycles = std::max(
+      m_bus_lease_cycles,
+      cpu.access_wait_states(addr, write, access_wait_states(addr, write)) + 1 +
+          cpu.precharge_cycles(addr, write));
 }
 
 bool X32::start_refresh()
@@ -584,7 +603,8 @@ bool X32::start_refresh()
     return false;
   for (uint8_t owner = 0; owner < 2; owner++) {
     Sh2 &cpu = owner == 0 ? m_master : m_slave;
-    if (!cpu.refresh_pending())
+    if (cpu.self_refresh_active() || cpu.self_refresh_release_cycles() != 0 ||
+        !cpu.refresh_pending())
       continue;
     (void)cpu.take_refresh_request();
     m_bus_refresh_owner = owner;
@@ -597,7 +617,8 @@ bool X32::start_refresh()
 
 bool X32::MasterBus::can_access(uint32_t addr, bool) const
 {
-  return m_owner.sh2_access_allowed(addr) &&
+  return !m_owner.self_refresh_blocks(addr) &&
+         m_owner.sh2_access_allowed(addr) &&
          m_owner.shared_access_allowed(addr, m_master);
 }
 
@@ -610,7 +631,9 @@ bool X32::MasterBus::take_access_wait()
 
 uint32_t X32::MasterBus::access_wait_states(uint32_t addr, bool write) const
 {
-  return m_owner.access_wait_states(addr, write);
+  const Sh2 &cpu = m_master ? m_owner.m_master : m_owner.m_slave;
+  return cpu.access_wait_states(addr, write,
+                                m_owner.access_wait_states(addr, write));
 }
 
 bool X32::MasterBus::prepare_access(uint32_t addr, bool write)
@@ -740,6 +763,10 @@ void X32::advance_mclk(uint64_t ticks)
         m_bus_handoff_cycles == 0)
       (void)start_refresh();
     if (released && m_bus_refresh_cycles == 0) {
+      const uint8_t self_refresh = self_refresh_owner();
+      if (self_refresh < 2 && m_bus_requester < 2 &&
+          m_bus_requester != self_refresh)
+        m_bus_requester = 2;
       if (m_bus_requester < 2 && m_bus_requester != released_owner)
         m_bus_handoff_cycles = 1;
       else

@@ -324,17 +324,23 @@ uint32_t Sh2::bus_read(uint32_t address, uint32_t size)
     m_stall_cycles += m_write_buffer;
     m_write_buffer = 0;
   }
-  m_stall_cycles += m_bus.access_wait_states(address, false);
+  m_stall_cycles += m_bsc.access_wait_states(
+      address, false, m_bus.access_wait_states(address, false));
+  uint32_t value = 0;
   if (size == 1)
-    return m_bus.read8(address);
-  if (size == 2)
-    return m_bus.read16(address);
-  return m_bus.read32(address);
+    value = m_bus.read8(address);
+  else if (size == 2)
+    value = m_bus.read16(address);
+  else
+    value = m_bus.read32(address);
+  m_bsc.record_access(address, false);
+  return value;
 }
 
 void Sh2::bus_write(uint32_t address, uint32_t size, uint32_t value)
 {
-  const uint32_t wait = m_bus.access_wait_states(address, true);
+  const uint32_t wait = m_bsc.access_wait_states(
+      address, true, m_bus.access_wait_states(address, true));
   if (address < 0xFFFFFE00) {
     m_stall_cycles += m_write_buffer;
     m_write_buffer = wait;
@@ -348,6 +354,7 @@ void Sh2::bus_write(uint32_t address, uint32_t size, uint32_t value)
     m_bus.write16(address, value);
   else
     m_bus.write32(address, value);
+  m_bsc.record_access(address, true);
 }
 
 bool Sh2::address_error(uint32_t address, uint32_t size, bool pc_relative)
@@ -559,6 +566,8 @@ uint32_t Sh2::advance_cycles(uint32_t cycles)
   }
   if (m_divu.overflow_interrupt_pending())
     request_interrupt(m_divu.vector(), m_intc.divu_priority());
+  if (m_bsc.compare_interrupt_pending())
+    request_interrupt(m_intc.bsc_compare_vector(), m_intc.bsc_priority());
   if (m_frt.compare_interrupt_pending())
     request_interrupt(m_intc.frt_compare_vector(), m_intc.frt_priority());
   if (m_frt.overflow_interrupt_pending())
@@ -770,7 +779,8 @@ Sh2::RetryState Sh2::retry_state() const
           m_fetch_data,
           m_write_buffer,
           m_fetch_ahead,
-          m_write_fresh};
+          m_write_fresh,
+          m_bsc.save()};
 }
 
 void Sh2::restore_retry_state(const RetryState &state)
@@ -800,6 +810,7 @@ void Sh2::restore_retry_state(const RetryState &state)
   m_write_buffer = state.write_buffer;
   m_fetch_ahead = state.fetch_ahead;
   m_write_fresh = state.write_fresh;
+  m_bsc.restore(state.bsc);
 }
 
 uint32_t Sh2::step()

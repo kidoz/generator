@@ -38,6 +38,14 @@ public:
   {
     return (m_ipra >> 8) & 0xF;
   }
+  uint8_t bsc_priority() const
+  {
+    return (m_ipra >> 4) & 0xF;
+  }
+  uint8_t bsc_compare_vector() const
+  {
+    return m_vcrwdt & 0x7F;
+  }
   uint8_t frt_compare_vector() const
   {
     return m_vcrc & 0x7F;

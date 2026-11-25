@@ -181,6 +181,8 @@ private:
   void main_write(uint32_t addr, uint16_t value);
   uint8_t master_read8(uint32_t addr, bool master);
   void master_write8(uint32_t addr, uint8_t value, bool master);
+  uint8_t self_refresh_owner() const;
+  bool self_refresh_blocks(uint32_t addr) const;
   bool sh2_access_allowed(uint32_t addr) const;
   bool shared_access_allowed(uint32_t addr, bool master) const;
   void acquire_shared_access(uint32_t addr, bool write, bool master);

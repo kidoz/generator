@@ -18,6 +18,10 @@ public:
     uint8_t read_cmf = 0;
     uint16_t clock_accumulator = 0;
     bool refresh_pending = false;
+    uint8_t last_area = 4;
+    uint8_t last_read = 0;
+    uint8_t access_gap = 2;
+    uint8_t self_refresh_release = 0;
   };
 
   void reset();
@@ -26,6 +30,9 @@ public:
   void write16(uint32_t address, uint16_t value);
   void write32(uint32_t address, uint32_t value);
   void advance(uint32_t cycles);
+  uint32_t access_wait_states(uint32_t address, bool write,
+                              uint32_t base) const;
+  void record_access(uint32_t address, bool write);
   bool compare_interrupt_pending() const
   {
     return (m_rtcsr & 0xC0) == 0xC0;
@@ -34,6 +41,15 @@ public:
   {
     return m_refresh_pending;
   }
+  bool self_refresh_active() const
+  {
+    return (m_mcr & 0x0C) == 0x0C;
+  }
+  uint8_t self_refresh_release_cycles() const
+  {
+    return m_self_refresh_release;
+  }
+  bool self_refresh_blocks(uint32_t address) const;
   uint32_t precharge_cycles(bool area3, bool write) const
   {
     const uint8_t config = m_bcr1 & 7;
@@ -67,7 +83,11 @@ public:
             m_rtcor,
             m_read_cmf,
             m_clock_accumulator,
-            m_refresh_pending};
+            m_refresh_pending,
+            m_last_area,
+            m_last_read,
+            m_access_gap,
+            m_self_refresh_release};
   }
   void restore(const SavedState &state)
   {
@@ -81,15 +101,23 @@ public:
     m_read_cmf = state.read_cmf;
     m_clock_accumulator = state.clock_accumulator;
     m_refresh_pending = state.refresh_pending;
+    m_last_area = state.last_area;
+    m_last_read = state.last_read;
+    m_access_gap = state.access_gap;
+    m_self_refresh_release = state.self_refresh_release;
   }
   static bool valid_saved_state(const SavedState &state)
   {
     return (state.bcr1 & 0x6008) == 0 && (state.bcr2 & 0xFF03) == 0 &&
            (state.mcr & 0x0103) == 0 && (state.rtcsr & 7) == 0 &&
-           state.read_cmf <= 1 && state.clock_accumulator < 4096;
+           state.read_cmf <= 1 && state.clock_accumulator < 4096 &&
+           state.last_area <= 4 && state.last_read <= 1 &&
+           state.access_gap <= 2 && state.self_refresh_release <= 8;
   }
 
 private:
+  static uint8_t address_area(uint32_t address);
+  uint8_t self_refresh_release_delay() const;
   void tick();
   void compare_match();
 
@@ -103,6 +131,10 @@ private:
   uint8_t m_read_cmf = 0;
   uint16_t m_clock_accumulator = 0;
   bool m_refresh_pending = false;
+  uint8_t m_last_area = 4;
+  uint8_t m_last_read = 0;
+  uint8_t m_access_gap = 2;
+  uint8_t m_self_refresh_release = 0;
 };
 
 }  // namespace generator

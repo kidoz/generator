@@ -1900,6 +1900,268 @@ TEST_CASE("SH-2 BSC refresh timer preserves requests across CMF clear", "[sh2]")
   CHECK(Sh2Bsc::valid_saved_state(bsc.save()));
 }
 
+TEST_CASE("SH-2 BSC self-refresh excludes configured dynamic areas", "[sh2]")
+{
+  Sh2Bsc bsc;
+  bsc.reset();
+  bsc.write16(0xFFFFFFEE, 0x0C);
+  bsc.write16(0xFFFFFFE2, 1);
+  CHECK(bsc.self_refresh_active());
+  CHECK(bsc.self_refresh_blocks(0x06000000));
+  CHECK(bsc.self_refresh_blocks(0x26000000));
+  CHECK_FALSE(bsc.self_refresh_blocks(0x04000000));
+  CHECK_FALSE(bsc.self_refresh_blocks(0x02000000));
+
+  const auto saved = bsc.save();
+  Sh2Bsc restored;
+  restored.restore(saved);
+  CHECK(restored.self_refresh_active());
+  CHECK(restored.self_refresh_blocks(0x06000000));
+  restored.write16(0xFFFFFFE2, 4);
+  CHECK(restored.self_refresh_blocks(0x04000000));
+  CHECK_FALSE(restored.self_refresh_blocks(0x06000000));
+  restored.write16(0xFFFFFFE2, 3);
+  CHECK(restored.self_refresh_blocks(0x06000000));
+  restored.write16(0xFFFFFFE2, 2);
+  CHECK_FALSE(restored.self_refresh_blocks(0x06000000));
+  restored.write16(0xFFFFFFEE, 0x08);
+  CHECK_FALSE(restored.self_refresh_active());
+  CHECK_FALSE(restored.self_refresh_blocks(0x06000000));
+}
+
+TEST_CASE("SH-2 BSC self-refresh release enforces memory recovery", "[sh2]")
+{
+  Sh2Bsc bsc;
+  bsc.reset();
+  bsc.write16(0xFFFFFFE2, 1);
+  bsc.write16(0xFFFFFFEE, 0x0C);
+  bsc.write16(0xFFFFFFEE, 0x08);
+  CHECK_FALSE(bsc.self_refresh_active());
+  CHECK(bsc.self_refresh_release_cycles() == 3);
+  CHECK(bsc.self_refresh_blocks(0x06000000));
+  bsc.advance(2);
+  CHECK(bsc.self_refresh_release_cycles() == 1);
+  CHECK(bsc.self_refresh_blocks(0x26000000));
+
+  const auto saved = bsc.save();
+  Sh2Bsc restored;
+  restored.restore(saved);
+  CHECK(Sh2Bsc::valid_saved_state(saved));
+  CHECK(restored.self_refresh_release_cycles() == 1);
+  restored.advance(1);
+  CHECK(restored.self_refresh_release_cycles() == 0);
+  CHECK_FALSE(restored.self_refresh_blocks(0x06000000));
+
+  restored.write16(0xFFFFFFEE, 0x080C);
+  restored.write16(0xFFFFFFEE, 0x0808);
+  CHECK(restored.self_refresh_release_cycles() == 4);
+  restored.write16(0xFFFFFFE2, 3);
+  restored.write16(0xFFFFFFEE, 0x0C);
+  restored.write16(0xFFFFFFEE, 0x08);
+  CHECK(restored.self_refresh_release_cycles() == 5);
+  restored.advance(4);
+  CHECK(restored.self_refresh_blocks(0x06000000));
+  restored.advance(1);
+  CHECK_FALSE(restored.self_refresh_blocks(0x06000000));
+  restored.write16(0xFFFFFFEE, 0x880C);
+  restored.write16(0xFFFFFFEE, 0x8808);
+  CHECK(restored.self_refresh_release_cycles() == 7);
+}
+
+TEST_CASE("SH-2 BSC WCR adjusts ordinary and dynamic memory waits", "[sh2]")
+{
+  Sh2Bsc bsc;
+  bsc.reset();
+  CHECK(bsc.access_wait_states(0x00000100, false, 10) == 10);
+  CHECK(bsc.access_wait_states(0x02000000, false, 10) == 10);
+
+  bsc.write16(0xFFFFFFEA, 0xAAFC);
+  CHECK(bsc.access_wait_states(0x00000100, false, 10) == 4);
+  bsc.write16(0xFFFFFFEA, 0xAAFD);
+  CHECK(bsc.access_wait_states(0x00000100, false, 10) == 5);
+  bsc.write16(0xFFFFFFEA, 0xAAFE);
+  CHECK(bsc.access_wait_states(0x00000100, false, 10) == 6);
+  bsc.write16(0xFFFFFFEA, 0xAAFF);
+  bsc.write16(0xFFFFFFE2, 0x03C0);
+  CHECK(bsc.access_wait_states(0x00000100, false, 10) == 7);
+
+  bsc.write16(0xFFFFFFE2, 0x03F5);
+  bsc.write16(0xFFFFFFEA, 0xAA3F);
+  CHECK(bsc.access_wait_states(0x06000000, false, 12) == 9);
+  CHECK(bsc.access_wait_states(0x04000000, false, 12) == 12);
+  bsc.write16(0xFFFFFFE2, 0x03F2);
+  bsc.write16(0xFFFFFFEA, 0xAA7F);
+  CHECK(bsc.access_wait_states(0x06000000, false, 12) == 11);
+  bsc.write16(0xFFFFFFEA, 0xAABF);
+  CHECK(bsc.access_wait_states(0x06000000, false, 12) == 12);
+  bsc.write16(0xFFFFFFEA, 0xAAFF);
+  CHECK(bsc.access_wait_states(0x06000000, false, 12) == 12);
+  CHECK(bsc.access_wait_states(0xFFFFFE00, false, 12) == 12);
+}
+
+TEST_CASE("SH-2 BSC WCR idle adjustments survive save and restore", "[sh2]")
+{
+  Sh2Bsc bsc;
+  bsc.reset();
+  bsc.write16(0xFFFFFFEA, 0x00FF);
+  bsc.record_access(0x00000100, false);
+  CHECK(bsc.access_wait_states(0x00000104, false, 10) == 10);
+  CHECK(bsc.access_wait_states(0x02000000, false, 10) == 8);
+  CHECK(bsc.access_wait_states(0x00000104, true, 10) == 9);
+  bsc.advance(1);
+  CHECK(bsc.access_wait_states(0x02000000, false, 10) == 9);
+  bsc.advance(1);
+  CHECK(bsc.access_wait_states(0x02000000, false, 10) == 10);
+
+  const auto saved = bsc.save();
+  Sh2Bsc restored;
+  restored.restore(saved);
+  CHECK(Sh2Bsc::valid_saved_state(saved));
+  CHECK(restored.access_wait_states(0x02000000, false, 10) ==
+        bsc.access_wait_states(0x02000000, false, 10));
+  restored.record_access(0x00000100, true);
+  CHECK(restored.access_wait_states(0x02000000, false, 10) == 10);
+  restored.write16(0xFFFFFFEA, 0x01FF);
+  restored.record_access(0x00000100, false);
+  CHECK(restored.access_wait_states(0x02000000, false, 10) == 9);
+  CHECK(restored.access_wait_states(0x00000104, true, 10) == 9);
+}
+
+TEST_CASE("SH-2 WCR wait and idle settings change fetch cycles", "[sh2]")
+{
+  auto bus = make_bus();
+  Sh2 cpu(bus);
+  cpu.reset();
+  put16(bus, 0x100, 0x0009);
+  bus.read_wait = 6;
+  CHECK(cpu.step() == 7);
+
+  auto configured = cpu.save();
+  configured.pc = 0x100;
+  configured.bsc.wcr = 0xAAFC;
+  configured.bsc.last_area = 4;
+  configured.bsc.last_read = 0;
+  configured.bsc.access_gap = 2;
+  cpu.restore(configured);
+  CHECK(cpu.step() == 1);
+
+  configured = cpu.save();
+  configured.pc = 0x02000100;
+  configured.bsc.wcr = 0x00FF;
+  configured.bsc.last_area = 0;
+  configured.bsc.last_read = 1;
+  configured.bsc.access_gap = 0;
+  cpu.restore(configured);
+  CHECK(cpu.step() == 5);
+  configured.bsc.access_gap = 1;
+  cpu.restore(configured);
+  CHECK(cpu.step() == 6);
+  configured.bsc.access_gap = 2;
+  cpu.restore(configured);
+  CHECK(cpu.step() == 7);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 INTC dispatches BSC compare interrupts through VCRWDT", "[sh2]")
+{
+  auto bus = make_bus();
+  Sh2 cpu(bus);
+  cpu.reset();
+  put32(bus, 0x1A0, 0x600);
+  put32(bus, 0x0A8, 0x700);
+  peripheral_write16(cpu, bus, 0xFFFFFEE2, 0x0070);
+  peripheral_write16(cpu, bus, 0xFFFFFEE4, 0x2A68);
+  peripheral_write16(cpu, bus, 0xFFFFFFFA, 1);
+  peripheral_write16(cpu, bus, 0xFFFFFFF2, 0x48);
+
+  const auto masked_pc = cpu.pc();
+  peripheral_nops(cpu, bus, 8);
+  CHECK(cpu.pc() == masked_pc + 16);
+  CHECK((cpu.save().bsc.rtcsr & 0xC0) == 0xC0);
+  CHECK(cpu.save().pending_level == 0);
+
+  cpu.set_sr(0x70);
+  const auto equal_mask_pc = cpu.pc();
+  peripheral_nops(cpu, bus, 2);
+  CHECK(cpu.pc() == equal_mask_pc + 4);
+
+  cpu.set_sr(0x60);
+  put16(bus, cpu.pc(), 0x0009);
+  CHECK(cpu.step() == 1);
+  const auto return_pc = cpu.pc();
+  CHECK(cpu.step() == 9);
+  CHECK(cpu.pc() == 0x600);
+  CHECK(cpu.sr() == 0x70);
+  CHECK(bus.read32(0x7FF8) == return_pc);
+  CHECK(bus.read32(0x7FFC) == 0x60);
+
+  put16(bus, cpu.pc(), 0x0009);
+  CHECK(cpu.step() == 1);
+  cpu.invalidate_fetch();
+  put16(bus, cpu.pc(), 0x002B);
+  CHECK(cpu.step() == 4);
+  put16(bus, cpu.pc(), 0x0009);
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == return_pc);
+  CHECK(cpu.sr() == 0x60);
+  CHECK(cpu.step() == 9);
+  CHECK(cpu.pc() == 0x600);
+
+  peripheral_read16(cpu, bus, 0xFFFFFFF2);
+  CHECK((uint16_t)cpu.r(3) == 0xC8);
+  peripheral_write16(cpu, bus, 0xFFFFFFF2, 0x40);
+  CHECK((cpu.save().bsc.rtcsr & 0x80) == 0);
+  cpu.invalidate_fetch();
+  put16(bus, cpu.pc(), 0x002B);
+  CHECK(cpu.step() == 4);
+  put16(bus, cpu.pc(), 0x0009);
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == return_pc);
+  put16(bus, cpu.pc(), 0x0009);
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == return_pc + 2);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 BSC compare interrupt resumes after save and restore", "[sh2]")
+{
+  auto bus = make_bus();
+  Sh2 cpu(bus);
+  cpu.reset();
+  put32(bus, 0x140, 0x500);
+  peripheral_write16(cpu, bus, 0xFFFFFEE2, 0x0050);
+  peripheral_write16(cpu, bus, 0xFFFFFEE4, 0x0050);
+  peripheral_write16(cpu, bus, 0xFFFFFFFA, 1);
+  peripheral_write16(cpu, bus, 0xFFFFFFF2, 0x48);
+  peripheral_nops(cpu, bus, 8);
+
+  const auto saved = cpu.save();
+  CHECK(Sh2::valid_saved_state(saved));
+  CHECK((saved.bsc.rtcsr & 0xC0) == 0xC0);
+  CHECK(saved.pending_level == 0);
+  FlatBus restored_bus = bus;
+  Sh2 restored(restored_bus);
+  restored.restore(saved);
+  cpu.set_sr(0);
+  restored.set_sr(0);
+
+  for (size_t i = 0; i < 8 && (cpu.pc() != 0x500 || restored.pc() != 0x500);
+       i++) {
+    put16(bus, cpu.pc(), 0x0009);
+    put16(restored_bus, restored.pc(), 0x0009);
+    const auto cycles = cpu.step();
+    CHECK(restored.step() == cycles);
+    CHECK(restored.pc() == cpu.pc());
+    CHECK(restored.sr() == cpu.sr());
+  }
+  CHECK(cpu.pc() == 0x500);
+  CHECK(restored.pc() == 0x500);
+  CHECK(cpu.sr() == 0x50);
+  CHECK(restored.sr() == 0x50);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+  CHECK(restored.fault() == Sh2::Fault::None);
+}
+
 
 TEST_CASE("SH-2 cache control supports ways and purge operations", "[sh2]")
 {

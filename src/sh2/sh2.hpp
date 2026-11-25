@@ -95,6 +95,10 @@ public:
   uint32_t step();
   bool request_interrupt(uint8_t vector, uint8_t level);
   void request_nmi();
+  uint32_t access_wait_states(uint32_t address, bool write, uint32_t base) const
+  {
+    return m_bsc.access_wait_states(address, write, base);
+  }
   void add_wait_states(uint32_t cycles)
   {
     m_stall_cycles += cycles;
@@ -133,6 +137,18 @@ public:
   bool refresh_pending() const
   {
     return m_bsc.refresh_pending();
+  }
+  bool self_refresh_active() const
+  {
+    return m_bsc.self_refresh_active();
+  }
+  uint8_t self_refresh_release_cycles() const
+  {
+    return m_bsc.self_refresh_release_cycles();
+  }
+  bool self_refresh_blocks(uint32_t address) const
+  {
+    return m_bsc.self_refresh_blocks(address);
   }
   bool take_refresh_request()
   {
@@ -300,6 +316,7 @@ private:
     uint32_t write_buffer = 0;
     std::array<FetchAheadState, 2> fetch_ahead{};
     bool write_fresh = false;
+    Sh2Bsc::SavedState bsc{};
   };
 
   RetryState retry_state() const;

@@ -1158,7 +1158,7 @@ TEST_CASE("X32 bitmap registers latch once at HBlank clock 668", "[x32]")
   CHECK(state->video.bitmap_mode == 0x8002);
   CHECK(state->video.shift == 1);
 
-  std::vector<uint8_t> legacy(saved.begin(), saved.end() - 8318);
+  std::vector<uint8_t> legacy(saved.begin(), saved.end() - 8326);
   const auto legacy_parsed = parse_x32_state(legacy);
   REQUIRE(legacy_parsed);
   CHECK_FALSE(legacy_parsed->base.video.bitmap_latched);
@@ -1278,6 +1278,68 @@ TEST_CASE("X32 SH-2 bus accesses include per-region wait states", "[x32]")
   CHECK(device.master().step() == 8);
   device.master().set_r(1, 0x24000000);
   CHECK(device.master().step() == 1);
+}
+
+TEST_CASE("X32 WCR adjusts fetch cycles and shared bus leases", "[x32]")
+{
+  std::vector<uint8_t> cartridge(0x1000, 0);
+  std::vector<uint8_t> master(0x400, 0);
+  std::vector<uint8_t> slave(0x400, 0);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
+  put16(master, 0x100, 0x0009);
+  X32 device(cartridge, master, slave);
+  device.power_on();
+  write_main(device, 0xA15100, 0x83);
+  device.master().set_sr(0);
+  CHECK(device.master().step() == 2);
+
+  auto configured = device.master().save();
+  configured.pc = 0x100;
+  configured.bsc.wcr = 0xAAFC;
+  configured.bsc.last_area = 4;
+  configured.bsc.last_read = 0;
+  configured.bsc.access_gap = 2;
+  device.master().restore(configured);
+  CHECK(device.master().step() == 1);
+
+  const auto clear_lease = [&] {
+    auto base = device.base_state();
+    base.bus_lease_cycles = 0;
+    base.bus_lease_owner = 2;
+    base.bus_requester = 2;
+    base.bus_handoff_cycles = 0;
+    device.restore_base_state(base);
+  };
+  clear_lease();
+  configured = device.master().save();
+  configured.bsc.wcr = 0xAAF3;
+  configured.bsc.last_area = 4;
+  configured.bsc.last_read = 0;
+  configured.bsc.access_gap = 2;
+  device.master().restore(configured);
+  CHECK(device.master_bus().read32(0x02000000) == 0);
+  CHECK(device.base_state().bus_lease_cycles == 1);
+
+  clear_lease();
+  configured.bsc.wcr = 0x00FF;
+  configured.bsc.last_area = 0;
+  configured.bsc.last_read = 1;
+  configured.bsc.access_gap = 0;
+  device.master().restore(configured);
+  CHECK(device.master_bus().read32(0x02000000) == 0);
+  CHECK(device.base_state().bus_lease_cycles == 5);
+
+  const auto saved = serialize_x32_state(save_x32_state(device));
+  const auto parsed = parse_x32_state(saved);
+  REQUIRE(parsed);
+  CHECK(parsed->master.bsc.last_area == 0);
+  CHECK(parsed->master.bsc.last_read == 1);
+  CHECK(parsed->master.bsc.access_gap == 0);
+  X32 restored(cartridge, master, slave);
+  restored.power_on();
+  REQUIRE(restore_x32_state(restored, *parsed));
+  CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
 }
 
 TEST_CASE("X32 DMAC transfers account for source and destination waits",
@@ -1610,6 +1672,148 @@ TEST_CASE("X32 refresh waits for the bus cycle and restores recovery timing",
 }
 
 
+TEST_CASE("X32 self-refresh excludes SDRAM and retains the bus", "[x32]")
+{
+  std::vector<uint8_t> cartridge;
+  std::vector<uint8_t> master(0x400, 0);
+  std::vector<uint8_t> slave(0x400, 0);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
+  put16(master, 0x100, 0x0009);
+  put16(slave, 0x100, 0x0009);
+  X32 device(cartridge, master, slave);
+  device.power_on();
+  write_main(device, 0xA15100, 0x83);
+
+  CHECK(device.slave_bus().read32(0x06000000) == 0);
+  REQUIRE(bus_lease_cycles(device) != 0);
+  auto configured = device.master().save();
+  configured.bsc.bcr1 = 1;
+  configured.bsc.mcr = 0x0C;
+  configured.bsc.refresh_pending = true;
+  device.master().restore(configured);
+  CHECK(device.master().self_refresh_active());
+  CHECK(device.master().refresh_pending());
+  CHECK(bus_owner(device) == 1);
+  CHECK_FALSE(device.master_bus().can_access(0x06000000, false));
+  CHECK_FALSE(device.slave_bus().can_access(0x26000000, false));
+  CHECK_FALSE(device.master_bus().can_access(0x02000000, false));
+  CHECK(device.base_state().bus_refresh_cycles == 0);
+
+  const auto saved = serialize_x32_state(save_x32_state(device));
+  const auto parsed = parse_x32_state(saved);
+  REQUIRE(parsed);
+  X32 restored(cartridge, master, slave);
+  restored.power_on();
+  REQUIRE(restore_x32_state(restored, *parsed));
+  CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
+  REQUIRE(advance_until(device, [&] {
+    const auto &base = device.base_state();
+    return base.bus_lease_cycles == 0 && base.bus_handoff_cycles == 0;
+  }));
+  REQUIRE(advance_until(restored, [&] {
+    const auto &base = restored.base_state();
+    return base.bus_lease_cycles == 0 && base.bus_handoff_cycles == 0;
+  }));
+  CHECK(bus_owner(device) == 0);
+  CHECK(bus_owner(restored) == 0);
+  CHECK(device.base_state().bus_refresh_cycles == 0);
+  CHECK(restored.base_state().bus_refresh_cycles == 0);
+
+  CHECK(device.master_bus().can_access(0x02000000, false));
+  CHECK(restored.master_bus().can_access(0x02000000, false));
+  CHECK_FALSE(device.slave_bus().can_access(0x02000000, false));
+  CHECK_FALSE(restored.slave_bus().can_access(0x02000000, false));
+  CHECK_FALSE(device.master_bus().can_access(0x06000000, false));
+  CHECK_FALSE(restored.slave_bus().can_access(0x06000000, false));
+  CHECK(serialize_x32_state(save_x32_state(device)) ==
+        serialize_x32_state(save_x32_state(restored)));
+
+  configured = device.master().save();
+  configured.bsc.mcr = 0x08;
+  configured.bsc.refresh_pending = false;
+  device.master().restore(configured);
+  configured = restored.master().save();
+  configured.bsc.mcr = 0x08;
+  configured.bsc.refresh_pending = false;
+  restored.master().restore(configured);
+  CHECK(device.master_bus().read32(0x06000000) == 0);
+  CHECK(restored.master_bus().read32(0x06000000) == 0);
+  REQUIRE(advance_until(device, [&] {
+    return device.slave_bus().can_access(0x06000000, false);
+  }));
+  REQUIRE(advance_until(restored, [&] {
+    return restored.slave_bus().can_access(0x06000000, false);
+  }));
+  CHECK(serialize_x32_state(save_x32_state(device)) ==
+        serialize_x32_state(save_x32_state(restored)));
+}
+
+
+TEST_CASE("X32 self-refresh release delays commands and auto-refresh", "[x32]")
+{
+  std::vector<uint8_t> cartridge;
+  std::vector<uint8_t> master(0x400, 0);
+  std::vector<uint8_t> slave(0x400, 0);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
+  put16(master, 0x100, 0x2122);
+  put16(master, 0x102, 0x0009);
+  put16(slave, 0x100, 0x0009);
+  X32 device(cartridge, master, slave);
+  device.power_on();
+  write_main(device, 0xA15100, 0x83);
+  auto configured = device.master().save();
+  configured.bsc.bcr1 = 1;
+  configured.bsc.mcr = 0x0C;
+  configured.bsc.refresh_pending = true;
+  device.master().restore(configured);
+
+  cpu_write32(device, master, 0xFFFFFFEC, 0xA55A0008);
+  CHECK((device.master().save().bsc.mcr & 0x0C) == 0x08);
+  CHECK(device.master().self_refresh_release_cycles() > 0);
+  CHECK(device.master().self_refresh_release_cycles() < 3);
+  CHECK_FALSE(device.master_bus().can_access(0x06000000, false));
+  CHECK(device.base_state().bus_refresh_cycles == 0);
+
+  const auto saved = serialize_x32_state(save_x32_state(device));
+  const auto parsed = parse_x32_state(saved);
+  REQUIRE(parsed);
+  CHECK(parsed->master.bsc.self_refresh_release ==
+        device.master().self_refresh_release_cycles());
+  X32 restored(cartridge, master, slave);
+  restored.power_on();
+  REQUIRE(restore_x32_state(restored, *parsed));
+  CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
+  CHECK_FALSE(restored.master_bus().can_access(0x26000000, false));
+
+  REQUIRE(advance_until(device, [&] {
+    return device.master().self_refresh_release_cycles() == 0;
+  }));
+  REQUIRE(advance_until(restored, [&] {
+    return restored.master().self_refresh_release_cycles() == 0;
+  }));
+  CHECK(device.master().refresh_pending());
+  CHECK(restored.master().refresh_pending());
+  CHECK(device.base_state().bus_refresh_cycles == 0);
+  CHECK(restored.base_state().bus_refresh_cycles == 0);
+  REQUIRE(advance_until(device, [&] {
+    return device.base_state().bus_refresh_cycles != 0;
+  }));
+  REQUIRE(advance_until(restored, [&] {
+    return restored.base_state().bus_refresh_cycles != 0;
+  }));
+  CHECK(device.base_state().bus_refresh_owner == 0);
+  CHECK(restored.base_state().bus_refresh_owner == 0);
+  CHECK(serialize_x32_state(save_x32_state(device)) ==
+        serialize_x32_state(save_x32_state(restored)));
+}
+
+
 TEST_CASE("X32 idle shared-bus requests wait for BACK and drive phases",
           "[x32]")
 {
@@ -1850,8 +2054,12 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   configured.bsc.read_cmf = 1;
   configured.bsc.clock_accumulator = 15;
   configured.bsc.refresh_pending = true;
+  configured.bsc.last_area = 2;
+  configured.bsc.last_read = 1;
+  configured.bsc.access_gap = 1;
   device.master().restore(configured);
-  auto base = device.base_state();
+  auto base_storage = std::make_unique<X32::BaseState>(device.base_state());
+  auto &base = *base_storage;
   base.clock_accumulator = 5;
   device.restore_base_state(base);
   CHECK(device.master_bus().read32(0x06000000) == 0);
@@ -1873,13 +2081,30 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(parsed->master.bsc.wcr == 0x1234);
   CHECK(parsed->master.bsc.rtcsr == 0x48);
   CHECK(parsed->master.bsc.refresh_pending);
-  X32 restored(cartridge, master, slave);
+  auto restored_storage = std::make_unique<X32>(cartridge, master, slave);
+  X32 &restored = *restored_storage;
   restored.power_on();
   REQUIRE(restore_x32_state(restored, *parsed));
   CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
 
+  auto without_release = saved;
+  without_release.resize(without_release.size() - 2);
+  const auto release_legacy = parse_x32_state(without_release);
+  REQUIRE(release_legacy);
+  CHECK(release_legacy->master.bsc.self_refresh_release == 0);
+  CHECK(release_legacy->master.bsc.last_area == 2);
+
+  auto without_idle = saved;
+  without_idle.resize(without_idle.size() - 8);
+  const auto idle_legacy = parse_x32_state(without_idle);
+  REQUIRE(idle_legacy);
+  CHECK(idle_legacy->master.bsc.wcr == 0x1234);
+  CHECK(idle_legacy->master.bsc.last_area == 4);
+  CHECK(idle_legacy->master.bsc.last_read == 0);
+  CHECK(idle_legacy->master.bsc.access_gap == 2);
+
   auto legacy = saved;
-  legacy.resize(legacy.size() - 8318);
+  legacy.resize(legacy.size() - 8326);
   const auto legacy_parsed = parse_x32_state(legacy);
   REQUIRE(legacy_parsed);
   CHECK(legacy_parsed->master.intc.icr == 0x8000);
@@ -1899,18 +2124,22 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(legacy_parsed->master.bsc.bcr2 == 0x00FC);
   CHECK(legacy_parsed->master.bsc.wcr == 0xAAFF);
   CHECK_FALSE(legacy_parsed->master.bsc.refresh_pending);
+  CHECK(legacy_parsed->master.bsc.last_area == 4);
+  CHECK(legacy_parsed->master.bsc.last_read == 0);
+  CHECK(legacy_parsed->master.bsc.access_gap == 2);
+  CHECK(legacy_parsed->master.bsc.self_refresh_release == 0);
   CHECK(legacy_parsed->base.bus_lease_cycles == 0);
   CHECK(legacy_parsed->base.bus_lease_owner == 2);
   CHECK(legacy_parsed->base.bus_requester == 2);
   CHECK(legacy_parsed->base.bus_handoff_cycles == 0);
-  X32 legacy_device(cartridge, master, slave);
-  legacy_device.power_on();
-  REQUIRE(restore_x32_state(legacy_device, *legacy_parsed));
-  CHECK(legacy_device.master().save().intc.icr == 0x8000);
-  CHECK_FALSE(legacy_device.master().save().dmac.module_pending[0]);
+  auto legacy_device = std::make_unique<X32>(cartridge, master, slave);
+  legacy_device->power_on();
+  REQUIRE(restore_x32_state(*legacy_device, *legacy_parsed));
+  CHECK(legacy_device->master().save().intc.icr == 0x8000);
+  CHECK_FALSE(legacy_device->master().save().dmac.module_pending[0]);
 
   auto without_cache_data = saved;
-  without_cache_data.resize(without_cache_data.size() - 8305);
+  without_cache_data.resize(without_cache_data.size() - 8313);
   const auto cache_legacy = parse_x32_state(without_cache_data);
   REQUIRE(cache_legacy);
   CHECK(cache_legacy->master.intc.irl_vector == 0x55);
@@ -1922,7 +2151,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(cache_legacy->master.write_buffer == 0);
 
   auto without_refresh = saved;
-  without_refresh.resize(without_refresh.size() - 5);
+  without_refresh.resize(without_refresh.size() - 13);
   const auto refresh_legacy = parse_x32_state(without_refresh);
   REQUIRE(refresh_legacy);
   CHECK(refresh_legacy->base.bus_refresh_cycles == 0);
@@ -1930,7 +2159,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(refresh_legacy->master.bsc.refresh_pending);
 
   auto without_bsc = saved;
-  without_bsc.resize(without_bsc.size() - 35);
+  without_bsc.resize(without_bsc.size() - 43);
   const auto bsc_legacy = parse_x32_state(without_bsc);
   REQUIRE(bsc_legacy);
   CHECK(bsc_legacy->master.bsc.bcr1 == 0x03F0);
@@ -1939,7 +2168,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(bsc_legacy->base.clock_accumulator == 5);
 
   auto without_subclock = saved;
-  without_subclock.resize(without_subclock.size() - 36);
+  without_subclock.resize(without_subclock.size() - 44);
   const auto subclock_legacy = parse_x32_state(without_subclock);
   REQUIRE(subclock_legacy);
   CHECK(subclock_legacy->base.clock_accumulator == 3);
@@ -1947,7 +2176,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(subclock_legacy->master.fetch_ahead[0].valid == 1);
 
   auto without_split_fetches = saved;
-  without_split_fetches.resize(without_split_fetches.size() - 72);
+  without_split_fetches.resize(without_split_fetches.size() - 80);
   const auto split_fetch_legacy = parse_x32_state(without_split_fetches);
   REQUIRE(split_fetch_legacy);
   CHECK_FALSE(split_fetch_legacy->master.fetch_ahead[0].valid);
@@ -1955,10 +2184,10 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(split_fetch_legacy->base.bus_handoff_cycles == 0);
 
   auto without_handshake = saved;
-  without_handshake.resize(without_handshake.size() - 74);
+  without_handshake.resize(without_handshake.size() - 82);
   const auto handshake_legacy = parse_x32_state(without_handshake);
   REQUIRE(handshake_legacy);
-  CHECK(handshake_legacy->base.bus_lease_cycles == 15);
+  CHECK(handshake_legacy->base.bus_lease_cycles == 12);
   CHECK(handshake_legacy->base.bus_lease_owner == 0);
   CHECK(handshake_legacy->base.bus_requester == 2);
   CHECK(handshake_legacy->base.bus_handoff_cycles == 0);
