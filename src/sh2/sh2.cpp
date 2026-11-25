@@ -627,20 +627,13 @@ uint16_t Sh2::fetch16()
       }
     }
   }
-  if (m_cache.enabled() && (!m_fetch_valid || m_fetch_address != address)) {
+  if (!m_fetch_valid || m_fetch_address != address) {
     m_fetch_data = read32(address, false, true);
     m_fetch_address = address;
     m_fetch_valid = !m_address_error;
-  } else if (!m_cache.enabled() &&
-             (!m_fetch_valid || m_fetch_address != address)) {
-    m_fetch_data = read32(address, false, true);
-    m_fetch_address = address;
-    m_fetch_valid = 0;
   }
   const uint16_t opcode =
       (m_pc & 2) != 0 ? (uint16_t)m_fetch_data : m_fetch_data >> 16;
-  if (!m_cache.enabled())
-    m_fetch_valid = 0;
   m_pc += 2;
   return opcode;
 }

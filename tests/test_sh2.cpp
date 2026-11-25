@@ -362,6 +362,7 @@ TEST_CASE("SH-2 displacement and PC-relative addressing use scaled offsets",
   CHECK(cpu.r(2) == 0x11223344);
   put16(bus, 0x10A, 0x9400);
   put16(bus, 0x10E, 0x8001);
+  cpu.invalidate_fetch();
   run(cpu, 1);
   CHECK(cpu.r(4) == 0xFFFF8001);
   put16(bus, 0x10C, 0xD500);
@@ -370,6 +371,7 @@ TEST_CASE("SH-2 displacement and PC-relative addressing use scaled offsets",
   run(cpu, 1);
   CHECK(cpu.r(5) == 0x89ABCDEF);
   put16(bus, 0x10E, 0xC701);
+  cpu.invalidate_fetch();
   run(cpu, 1);
   CHECK(cpu.r(0) == 0x114);
   CHECK(cpu.fault() == Sh2::Fault::None);
@@ -1113,10 +1115,9 @@ TEST_CASE("SH-2 conditional branches fetch only taken destinations", "[sh2]")
     CHECK(cpu.pc() == 0x102);
     REQUIRE(bus.read32_addresses.size() == 1);
     CHECK(bus.read32_addresses[0] == 0x100);
-    CHECK(cpu.step() == 2);
+    CHECK(cpu.step() == 1);
     CHECK(cpu.r(1) == 5);
-    REQUIRE(bus.read32_addresses.size() == 2);
-    CHECK(bus.read32_addresses[1] == 0x100);
+    REQUIRE(bus.read32_addresses.size() == 1);
   }
 }
 
@@ -1193,12 +1194,11 @@ TEST_CASE("SH-2 branch and exception overruns fetch and wait in program order",
     cpu.set_r(15, 0x1000);
     REQUIRE(cpu.step() == 2);
     bus.read32_addresses.clear();
-    CHECK(cpu.step() == 12);
-    REQUIRE(bus.read32_addresses.size() == 4);
-    CHECK(bus.read32_addresses[0] == 0x100);
+    CHECK(cpu.step() == 11);
+    REQUIRE(bus.read32_addresses.size() == 3);
+    CHECK(bus.read32_addresses[0] == 0x104);
     CHECK(bus.read32_addresses[1] == 0x104);
-    CHECK(bus.read32_addresses[2] == 0x104);
-    CHECK(bus.read32_addresses[3] == 0x1080);
+    CHECK(bus.read32_addresses[2] == 0x1080);
   }
 
   SECTION("interrupt entry fetches one overrun before its vector")
@@ -1227,12 +1227,11 @@ TEST_CASE("SH-2 branch and exception overruns fetch and wait in program order",
     cpu.set_r(15, 0x1000);
     REQUIRE(cpu.step() == 2);
     bus.read32_addresses.clear();
-    CHECK(cpu.step() == 13);
-    REQUIRE(bus.read32_addresses.size() == 4);
-    CHECK(bus.read32_addresses[0] == 0x100);
+    CHECK(cpu.step() == 12);
+    REQUIRE(bus.read32_addresses.size() == 3);
+    CHECK(bus.read32_addresses[0] == 0x104);
     CHECK(bus.read32_addresses[1] == 0x104);
-    CHECK(bus.read32_addresses[2] == 0x104);
-    CHECK(bus.read32_addresses[3] == 0x1024);
+    CHECK(bus.read32_addresses[2] == 0x1024);
   }
 }
 
@@ -2042,8 +2041,10 @@ TEST_CASE("SH-2 NMI ignores masks and preserves pending state", "[sh2]")
   peripheral_write32(restored, bus, 0xFFFFFFB0, 0);
   CHECK((restored.save().dmac.dmaor & 2) == 0);
   put16(bus, restored.pc(), 0x002B);
+  restored.invalidate_fetch();
   CHECK(restored.step() == 4);
   put16(bus, restored.pc(), 0x0009);
+  restored.invalidate_fetch();
   CHECK(restored.step() == 1);
   CHECK(restored.pc() == 0x102);
   CHECK(restored.r(15) == 0x8000);
@@ -2066,6 +2067,7 @@ TEST_CASE("SH-2 CPU address errors use vector 9 without changing SR", "[sh2]")
     put16(bus, 0x102, 0x442B);
     put16(bus, 0x104, 0x0009);
     cpu.set_r(4, 0x101);
+    cpu.invalidate_fetch();
     CHECK(cpu.step() == 2);
     CHECK(cpu.step() == 1);
     CHECK(cpu.pc() == 0x101);
@@ -2077,6 +2079,7 @@ TEST_CASE("SH-2 CPU address errors use vector 9 without changing SR", "[sh2]")
     put16(bus, 0x102, 0x6211);
     cpu.set_r(1, 0x201);
     bus.memory[0x201] = 0x80;
+    cpu.invalidate_fetch();
     CHECK(cpu.step() == 9);
     CHECK(cpu.r(2) == 0);
     CHECK(bus.memory[0x201] == 0x80);
@@ -2088,6 +2091,7 @@ TEST_CASE("SH-2 CPU address errors use vector 9 without changing SR", "[sh2]")
     put32(bus, 0x1FC, 0xAABBCCDD);
     cpu.set_r(1, 0x11223344);
     cpu.set_r(2, 0x203);
+    cpu.invalidate_fetch();
     CHECK(cpu.step() == 9);
     CHECK(cpu.r(2) == 0x1FF);
     CHECK(bus.read32(0x1FC) == 0xAABBCCDD);
@@ -2097,6 +2101,7 @@ TEST_CASE("SH-2 CPU address errors use vector 9 without changing SR", "[sh2]")
   {
     put16(bus, 0x102, 0x6210);
     cpu.set_r(1, 0xFFFFFF00);
+    cpu.invalidate_fetch();
     CHECK(cpu.step() == 9);
     CHECK(cpu.r(2) == 0);
     CHECK(bus.read32(0x7FF8) == 0x104);
@@ -2106,6 +2111,7 @@ TEST_CASE("SH-2 CPU address errors use vector 9 without changing SR", "[sh2]")
     put16(bus, 0x102, 0x2100);
     cpu.set_r(1, 0xFFFFFF00);
     cpu.set_r(0, 0xAA);
+    cpu.invalidate_fetch();
     CHECK(cpu.step() == 9);
     CHECK(bus.read32(0x7FF8) == 0x104);
   }
@@ -2438,7 +2444,7 @@ TEST_CASE("SH-2 cache replacement follows pseudo-LRU and two-way rules",
     cache.write_ccr(3);
     CHECK(cache.read32(0x400, true) == 0);
     CHECK(cache.take_wait_states() == 0);
-    CHECK(cache.read32(0x20000000) == 0x8000);
+    CHECK(cache.read32(0x20000000) == 0x100);
     CHECK(bus.read32_addresses.size() == 3);
     for (const auto &way : cache.save().entries) {
       for (const auto &entry : way)
@@ -2478,6 +2484,7 @@ TEST_CASE("SH-2 instruction fetch pays miss cost once per cached line", "[sh2]")
   cpu.reset();
   peripheral_write8(cpu, bus, 0xFFFFFE92, 1);
   put16(bus, cpu.pc(), 0x0009);
+  cpu.invalidate_fetch();
   bus.read32_addresses.clear();
   CHECK(cpu.step() == 5);
   REQUIRE(bus.read32_addresses.size() == 4);
@@ -2544,19 +2551,18 @@ TEST_CASE("SH-2 memory instructions order future fetches around MA", "[sh2]")
     REQUIRE(cpu.step() == 2);
   bus.bus_events.clear();
 
-  CHECK(cpu.step() == (split ? (op == 0x2122 ? 5 : 6) : 4));
-  REQUIRE(bus.bus_events.size() == (split ? 4 : 3));
-  CHECK(bus.bus_events[0].address == 0x100);
+  CHECK(cpu.step() == (split ? (op == 0x2122 ? 4 : 5) : 4));
+  REQUIRE(bus.bus_events.size() == 3);
+  CHECK(bus.bus_events[0].address == (split ? 0x104 : 0x100));
   CHECK_FALSE(bus.bus_events[0].write);
-  CHECK(bus.bus_events[1].address == 0x104);
-  CHECK_FALSE(bus.bus_events[1].write);
-  CHECK(bus.bus_events[2].address == 0x300);
-  CHECK(bus.bus_events[2].write == (op == 0x2122));
+  CHECK(bus.bus_events[1].address == (split ? 0x300 : 0x104));
+  CHECK(bus.bus_events[1].write == (split && op == 0x2122));
+  CHECK(bus.bus_events[2].address == (split ? 0x108 : 0x300));
+  CHECK(bus.bus_events[split ? 1 : 2].write == (op == 0x2122));
   if (split) {
-    CHECK(bus.bus_events[3].address == 0x108);
-    CHECK_FALSE(bus.bus_events[3].write);
+    CHECK_FALSE(bus.bus_events[2].write);
     CHECK(cpu.step() == 1);
-    CHECK(cpu.step() == 2);
+    CHECK(cpu.step() == 1);
     const size_t reads = bus.read32_addresses.size();
     CHECK(cpu.step() == 1);
     CHECK(bus.read32_addresses.size() == reads);
@@ -2577,15 +2583,15 @@ TEST_CASE("SH-2 post-MA fetch state survives save and restore", "[sh2]")
   cpu.set_r(1, 0x300);
   bus.read_wait = 1;
   REQUIRE(cpu.step() == 2);
-  REQUIRE(cpu.step() == 6);
+  REQUIRE(cpu.step() == 5);
 
   const auto saved = cpu.save();
   Sh2 restored(bus);
   restored.restore(saved);
   CHECK(cpu.step() == 1);
   CHECK(restored.step() == 1);
-  CHECK(cpu.step() == 2);
-  CHECK(restored.step() == 2);
+  CHECK(cpu.step() == 1);
+  CHECK(restored.step() == 1);
   bus.read32_addresses.clear();
   CHECK(cpu.step() == 1);
   CHECK(restored.step() == 1);
@@ -2609,13 +2615,13 @@ TEST_CASE("SH-2 consecutive memory instructions retain both split fetches",
   bus.read_wait = 1;
 
   CHECK(cpu.step() == 2);
-  CHECK(cpu.step() == 6);
-  CHECK(cpu.step() == 2);
   CHECK(cpu.step() == 5);
   CHECK(cpu.step() == 2);
-  CHECK(cpu.step() == 5);
+  CHECK(cpu.step() == 4);
   CHECK(cpu.step() == 2);
+  CHECK(cpu.step() == 4);
   CHECK(cpu.step() == 2);
+  CHECK(cpu.step() == 1);
   const size_t reads = bus.read32_addresses.size();
   CHECK(cpu.step() == 1);
   CHECK(bus.read32_addresses.size() == reads);
@@ -2865,4 +2871,32 @@ TEST_CASE("SH-2 long multiplier contention decays across unrelated slots", "[sh2
   CHECK(cpu.step() == 1);
   CHECK(cpu.step() == 1);
   CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 uncached longword fetches supply both instruction words",
+          "[sh2][pipeline]")
+{
+  auto bus = make_bus();
+  Sh2 cpu(bus);
+  cpu.reset();
+  put16(bus, 0x100, 0x0009);
+  put16(bus, 0x102, 0x0009);
+  bus.read_wait = 1;
+  bus.read32_addresses.clear();
+
+  CHECK(cpu.step() == 2);
+  REQUIRE(bus.read32_addresses.size() == 1);
+  CHECK(bus.read32_addresses[0] == 0x100);
+
+  const auto saved = cpu.save();
+  CHECK(saved.fetch_valid == 1);
+  Sh2 restored(bus);
+  restored.restore(saved);
+  CHECK(cpu.step() == 1);
+  CHECK(restored.step() == 1);
+  CHECK(restored.pc() == cpu.pc());
+  CHECK(cpu.pc() == 0x104);
+  CHECK(bus.read32_addresses.size() == 1);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+  CHECK(restored.fault() == Sh2::Fault::None);
 }

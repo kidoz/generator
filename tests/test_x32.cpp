@@ -696,7 +696,7 @@ TEST_CASE("X32 VINT uses its vector mask and clear register", "[x32]")
 
   device.set_blanking(false, false);
   device.set_blanking(true, false);
-  device.advance_mclk(5);
+  REQUIRE(advance_until(device, [&] { return device.master().pc() == 0x200; }));
   CHECK(device.master().pc() == 0x200);
   CHECK(device.master().sr() == 0xC0);
   device.master_bus().write16(0x20004016, 0);
@@ -838,7 +838,7 @@ TEST_CASE("X32 PWM timer interrupts use vector mask and clear", "[x32]")
   device.advance_mclk(20);
   CHECK(device.audio_left() == 4096);
   device.master().set_sr(0);
-  device.advance_mclk(5);
+  REQUIRE(advance_until(device, [&] { return device.master().pc() == 0x200; }));
   CHECK(device.master().pc() == 0x200);
   CHECK(device.master().sr() == 0x60);
   device.master_bus().write16(0x20004030, 0);
@@ -1275,7 +1275,7 @@ TEST_CASE("X32 SH-2 bus accesses include per-region wait states", "[x32]")
   device.master().set_r(2, 2);
   CHECK(device.master().step() == 3);
   device.master().set_r(1, 0x06000000);
-  CHECK(device.master().step() == 9);
+  CHECK(device.master().step() == 8);
   device.master().set_r(1, 0x24000000);
   CHECK(device.master().step() == 1);
 }
@@ -1308,8 +1308,8 @@ TEST_CASE("X32 DMAC transfers account for source and destination waits",
   put16(master, 0x10E, 0x0009);
   device.master().invalidate_fetch();
   device.master().set_dreq(0, true);
-  CHECK(device.master().step() == 2);
-  CHECK(device.master().step() == 2);
+  CHECK(device.master().step() == 3);
+  CHECK(device.master().step() == 1);
   CHECK(device.master_bus().read32(0x06000000) == 0x11223344);
 }
 
@@ -1771,7 +1771,7 @@ TEST_CASE("X32 peer bus lease blocks DMAC without changing its transfer",
 
   CHECK(device.master_bus().read32(0x06000000) == 0x89ABCDEF);
   CHECK(device.slave().step() == 1);
-  CHECK(device.slave().step() == 2);
+  CHECK(device.slave().step() == 1);
   CHECK(device.slave().save().dmac.channels[0].tcr == 1);
   CHECK(device.master_bus().read32(0x06000000) == 0x89ABCDEF);
   REQUIRE(advance_until(device, [&] {
