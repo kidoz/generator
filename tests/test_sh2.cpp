@@ -1437,6 +1437,36 @@ TEST_CASE("SH-2 register transfers cover every interrupt-disabled encoding",
   }
 }
 
+TEST_CASE("SH-2 STC and STS select control sources and any destination",
+          "[sh2]")
+{
+  auto bus = make_bus();
+  put16(bus, 0x100, 0x0102);
+  put16(bus, 0x102, 0x0212);
+  put16(bus, 0x104, 0x0322);
+  put16(bus, 0x106, 0x040A);
+  put16(bus, 0x108, 0x051A);
+  put16(bus, 0x10A, 0x062A);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.sr = 0xF0;
+  configured.gbr = 0x11223344;
+  configured.vbr = 0x55667788;
+  configured.mach = 0x89ABCDEF;
+  configured.macl = 0x10203040;
+  configured.pr = 0x50607080;
+  cpu.restore(configured);
+  run(cpu, 6);
+  CHECK(cpu.r(1) == 0xF0);
+  CHECK(cpu.r(2) == 0x11223344);
+  CHECK(cpu.r(3) == 0x55667788);
+  CHECK(cpu.r(4) == 0x89ABCDEF);
+  CHECK(cpu.r(5) == 0x10203040);
+  CHECK(cpu.r(6) == 0x50607080);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
 TEST_CASE("SH-2 interrupt entry waits for a delayed branch to complete",
           "[sh2]")
 {

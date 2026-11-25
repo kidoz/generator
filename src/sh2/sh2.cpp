@@ -927,9 +927,9 @@ uint32_t Sh2::execute_step()
   case 0:
     switch (low) {
     case 2:
-      if ((op & 0xF0) == 0 && n < 3) {
+      if (m < 3) {
         const uint32_t values[] = {m_sr, m_gbr, m_vbr};
-        m_r[m] = values[n];
+        m_r[n] = values[m];
       } else {
         illegal();
       }
@@ -976,9 +976,9 @@ uint32_t Sh2::execute_step()
       }
       break;
     case 0xA:
-      if ((op & 0xF0) == 0 && n < 3) {
+      if (m < 3) {
         const uint32_t values[] = {m_mach, m_macl, m_pr};
-        m_r[m] = values[n];
+        m_r[n] = values[m];
       } else {
         illegal();
       }
