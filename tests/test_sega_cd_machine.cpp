@@ -367,8 +367,8 @@ TEST_CASE("Machine CD 32X routes both expansions and saves their state",
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
   for (auto *boot : {&master, &slave}) {
-    write32(*boot, 0, 0x8000);
-    write32(*boot, 4, 0x100);
+    write32(*boot, 0, 0x100);
+    write32(*boot, 4, 0x8000);
     for (uint32_t address = 0x100; address < boot->size(); address += 2)
       write16(*boot, address, 0x0009);
   }

@@ -580,13 +580,13 @@ void Sh2::set_nmi_level(bool asserted)
 void Sh2::reset()
 {
   m_r.fill(0);
-  m_r[15] = read32(0);
+  m_pc = read32(0);
+  m_r[15] = read32(4);
   m_mach = 0;
   m_macl = 0;
   m_pr = 0;
   m_gbr = 0;
   m_vbr = 0;
-  m_pc = read32(4);
   m_branch_target = 0;
   m_stall_cycles = 0;
   m_sr = 0xF0;

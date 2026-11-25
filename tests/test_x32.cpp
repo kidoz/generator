@@ -124,8 +124,8 @@ TEST_CASE("X32 decodes adapter buses and boots one SH-2", "[x32]")
   put32(cartridge, 0, 0x11223344);
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put16(master, 0x100, 0xE101);
   put16(master, 0x102, 0xE202);
   put16(master, 0x104, 0x312C);
@@ -182,8 +182,8 @@ TEST_CASE("EmulatorCore loads X32 media with synthetic boot ROMs", "[x32]")
   cartridge[0x201] = 0xFE;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put16(master, 0x100, 0x0009);
   write_file(game, cartridge);
   write_file(master_path, master);
@@ -223,10 +223,10 @@ TEST_CASE("X32 interleaves master and slave and dispatches INTS", "[x32]")
   std::vector<uint8_t> cartridge(0x1000, 0);
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
-  put32(slave, 0, 0x8000);
-  put32(slave, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
   put16(master, 0x100, 0xE101);
   put16(master, 0x102, 0x0009);
   put16(master, 0x104, 0x0009);
@@ -268,8 +268,8 @@ TEST_CASE("X32 DREQ bridge drains FIFO through the master DMAC", "[x32]")
   std::vector<uint8_t> cartridge(0x1000, 0);
   std::vector<uint8_t> master(0x2000, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   for (uint32_t address = 0x100; address <= 0x10A; address += 2)
     put16(master, address, 0x2122);
   X32 device(cartridge, master, slave);
@@ -618,8 +618,8 @@ TEST_CASE("X32 VINT uses its vector mask and clear register", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x06008000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x06008000);
   put32(master, 0x118, 0x200);
   put16(master, 0x100, 0x0009);
   put16(master, 0x200, 0x0009);
@@ -655,8 +655,8 @@ TEST_CASE("X32 HINT honors the H-count interval", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put32(master, 0x110, 0x300);
   put16(master, 0x100, 0x0009);
   put16(master, 0x300, 0x0009);
@@ -689,8 +689,8 @@ TEST_CASE("X32 HEN permits HINT during VBlank", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put32(master, 0x110, 0x300);
   put16(master, 0x100, 0x0009);
   put16(master, 0x300, 0x0009);
@@ -766,8 +766,8 @@ TEST_CASE("X32 PWM timer interrupts use vector mask and clear", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x180);
+  put32(master, 0, 0x180);
+  put32(master, 4, 0x8000);
   put32(master, 0x100, 0x200);
   put16(master, 0x180, 0x0009);
   put16(master, 0x200, 0x0009);
@@ -803,8 +803,8 @@ TEST_CASE("X32 PWM DREQ1 fills the FIFO through channel one", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x2000, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   for (uint32_t address = 0x100; address <= 0x10A; address += 2)
     put16(master, address, 0x2122);
   X32 device(cartridge, master, slave);
@@ -868,10 +868,10 @@ void attach_stateful_x32(Machine &machine)
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
-  put32(slave, 0, 0x8000);
-  put32(slave, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
   put16(master, 0x100, 0x0009);
   put16(slave, 0x100, 0x0009);
   machine.attach_x32(std::make_unique<X32>(cartridge, master, slave));
@@ -996,11 +996,11 @@ TEST_CASE("Machine soft reset delivers VRES to both SH-2s", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x600, 0);
   std::vector<uint8_t> slave(0x600, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put32(master, 0x120, 0x400);
-  put32(slave, 0, 0x8000);
-  put32(slave, 4, 0x100);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
   put32(slave, 0x120, 0x500);
   put16(master, 0x100, 0x0009);
   put16(master, 0x400, 0x0009);
@@ -1182,8 +1182,8 @@ TEST_CASE("X32 scheduler credits interrupt entry cycles", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put32(master, 0x108, 0x200);
   put16(master, 0x100, 0x0009);
   put16(master, 0x200, 0x0009);
@@ -1205,8 +1205,8 @@ TEST_CASE("X32 SH-2 bus accesses include per-region wait states", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   put16(master, 0x100, 0x2122);
   put16(master, 0x102, 0x2122);
   put16(master, 0x104, 0x2122);
@@ -1230,8 +1230,8 @@ TEST_CASE("X32 DMAC transfers account for source and destination waits",
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x2000, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   for (uint32_t address = 0x100; address <= 0x10A; address += 2)
     put16(master, address, 0x2122);
   X32 device(cartridge, master, slave);
@@ -1265,10 +1265,10 @@ TEST_CASE("X32 RV wait retries cartridge fetch and survives state restore",
   put16(cartridge, 2, 0x0009);
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x06008000);
-  put32(master, 4, 0x02000000);
-  put32(slave, 0, 0x8000);
-  put32(slave, 4, 0x100);
+  put32(master, 0, 0x02000000);
+  put32(master, 4, 0x06008000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
   put16(slave, 0x100, 0x0009);
   put16(slave, 0x102, 0x0009);
   put16(slave, 0x104, 0x0009);
@@ -1304,10 +1304,10 @@ TEST_CASE("X32 FM wait lets the other SH-2 release VDP ownership", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
-  put32(slave, 0, 0x8000);
-  put32(slave, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x8000);
   for (uint32_t address = 0x100; address <= 0x104; address += 2) {
     put16(master, address, address == 0x100 ? 0x2121 : 0x0009);
     put16(slave, address, address == 0x100 ? 0x2121 : 0x0009);
@@ -1341,8 +1341,8 @@ TEST_CASE("X32 DMAC waits for RV without changing its destination", "[x32]")
   put32(cartridge, 0, 0x11223344);
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x8000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x8000);
   for (uint32_t address = 0x100; address <= 0x110; address += 2)
     put16(master, address, address <= 0x10A ? 0x2122 : 0x0009);
   X32 device(cartridge, master, slave);
@@ -1382,10 +1382,10 @@ TEST_CASE("X32 shared memory leases delay the peer and restore continuation",
     put16(cartridge, 0x102, 0x0009);
     std::vector<uint8_t> master(0x400, 0);
     std::vector<uint8_t> slave(0x400, 0);
-    put32(master, 0, 0x06008000);
-    put32(master, 4, master_pc);
-    put32(slave, 0, 0x06008000);
-    put32(slave, 4, slave_pc);
+    put32(master, 0, master_pc);
+    put32(master, 4, 0x06008000);
+    put32(slave, 0, slave_pc);
+    put32(slave, 4, 0x06008000);
     X32 device(cartridge, master, slave);
     device.power_on();
     if (sdram) {
@@ -1441,10 +1441,10 @@ TEST_CASE("X32 shared peripheral leases delay peers and restore continuation",
     std::vector<uint8_t> cartridge;
     std::vector<uint8_t> master(0x400, 0);
     std::vector<uint8_t> slave(0x400, 0);
-    put32(master, 0, 0x06008000);
-    put32(master, 4, 0x100);
-    put32(slave, 0, 0x06008000);
-    put32(slave, 4, 0x100);
+    put32(master, 0, 0x100);
+    put32(master, 4, 0x06008000);
+    put32(slave, 0, 0x100);
+    put32(slave, 4, 0x06008000);
     for (uint32_t pc = 0x100; pc <= 0x108; pc += 2) {
       const uint16_t op = pc == 0x100 ? 0x2122 : 0x0009;
       put16(master, pc, op);
@@ -1561,10 +1561,10 @@ TEST_CASE("X32 idle shared-bus requests wait for BACK and drive phases",
     std::vector<uint8_t> cartridge;
     std::vector<uint8_t> master_boot(0x400, 0);
     std::vector<uint8_t> slave_boot(0x400, 0);
-    put32(master_boot, 0, 0x06008000);
-    put32(slave_boot, 0, 0x06008000);
-    put32(master_boot, 4, master ? 0x06000000 : 0x100);
-    put32(slave_boot, 4, master ? 0x100 : 0x06000000);
+    put32(master_boot, 4, 0x06008000);
+    put32(slave_boot, 4, 0x06008000);
+    put32(master_boot, 0, master ? 0x06000000 : 0x100);
+    put32(slave_boot, 0, master ? 0x100 : 0x06000000);
     put16(master_boot, 0x100, 0x0009);
     put16(slave_boot, 0x100, 0x0009);
     X32 device(cartridge, master_boot, slave_boot);
@@ -1608,10 +1608,10 @@ TEST_CASE("X32 BREQ BACK handoff exposes half-clock grant phases",
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x06008000);
-  put32(master, 4, 0x100);
-  put32(slave, 0, 0x06008000);
-  put32(slave, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x06008000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x06008000);
   for (uint32_t pc = 0x100; pc <= 0x108; pc += 2) {
     put16(master, pc, 0x0009);
     put16(slave, pc, 0x0009);
@@ -1687,10 +1687,10 @@ TEST_CASE("X32 peer bus lease blocks DMAC without changing its transfer",
   put32(cartridge, 0, 0x11223344);
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x06008000);
-  put32(master, 4, 0x100);
-  put32(slave, 0, 0x06008000);
-  put32(slave, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x06008000);
+  put32(slave, 0, 0x100);
+  put32(slave, 4, 0x06008000);
   for (uint32_t address = 0x100; address <= 0x110; address += 2) {
     put16(master, address, 0x0009);
     put16(slave, address, address <= 0x10A ? 0x2122 : 0x0009);
@@ -1730,8 +1730,8 @@ TEST_CASE("X32 state preserves pending NMI and the DMA halt flag", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x06008000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x06008000);
   put32(master, 0x2C, 0x300);
   put16(master, 0x100, 0x0009);
   X32 device(cartridge, master, slave);
@@ -1763,8 +1763,8 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   std::vector<uint8_t> cartridge;
   std::vector<uint8_t> master(0x400, 0);
   std::vector<uint8_t> slave(0x400, 0);
-  put32(master, 0, 0x06008000);
-  put32(master, 4, 0x100);
+  put32(master, 0, 0x100);
+  put32(master, 4, 0x06008000);
   X32 device(cartridge, master, slave);
   device.power_on();
   auto configured = device.master().save();

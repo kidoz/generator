@@ -104,8 +104,8 @@ void run(Sh2 &cpu, int instructions)
 FlatBus make_bus()
 {
   FlatBus bus;
-  put32(bus, 0, 0x8000);
-  put32(bus, 4, 0x100);
+  put32(bus, 0, 0x100);
+  put32(bus, 4, 0x8000);
   return bus;
 }
 
@@ -189,6 +189,25 @@ TEST_CASE("SH-2 immediate and register ALU instructions execute", "[sh2]")
   CHECK(cpu.r(2) == 0);
   CHECK(cpu.r(3) == 4);
   CHECK(cpu.r(4) == 4);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 reset loads the program counter before the stack pointer",
+          "[sh2][reset]")
+{
+  FlatBus bus;
+  put32(bus, 0, 0x140);
+  put32(bus, 4, 0x06040000);
+  put16(bus, 0x140, 0xE12A); // MOV #42,R1 at the boot entry point
+  Sh2 cpu(bus);
+  cpu.reset();
+
+  CHECK(cpu.pc() == 0x140);
+  CHECK(cpu.r(15) == 0x06040000);
+  CHECK(cpu.sr() == 0xF0);
+  cpu.step();
+  CHECK(cpu.r(1) == 42);
+  CHECK(cpu.pc() == 0x142);
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
