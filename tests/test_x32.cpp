@@ -1602,6 +1602,74 @@ TEST_CASE("X32 shared peripheral leases delay peers and restore continuation",
   }
 }
 
+TEST_CASE("X32 cache fills complete before releasing shared memory bus",
+          "[x32]")
+{
+  std::vector<uint8_t> cartridge;
+  std::vector<uint8_t> master(0x400, 0);
+  std::vector<uint8_t> slave(0x400, 0);
+  put32(master, 0, 0x06000004);
+  put32(master, 4, 0x06008000);
+  put32(slave, 0, 0x06000100);
+  put32(slave, 4, 0x06008000);
+  X32 device(cartridge, master, slave);
+  device.power_on();
+
+  auto base_storage = std::make_unique<X32::BaseState>(device.base_state());
+  auto &base = *base_storage;
+  for (uint32_t address = 0; address < 16; address += 2) {
+    base.sdram[address] = 0;
+    base.sdram[address + 1] = 9;
+  }
+  base.sdram[0x100] = 0xE5;
+  base.sdram[0x101] = 5;
+  base.sdram[0x102] = 0;
+  base.sdram[0x103] = 9;
+  device.restore_base_state(base);
+  write_main(device, 0xA15100, 0x83);
+  auto configured = device.master().save();
+  configured.cache.ccr = 1;
+  device.master().restore(configured);
+  device.master().set_sr(0);
+  device.slave().set_sr(0);
+
+  device.master().step();
+  CHECK(device.master().pc() == 0x06000006);
+  const auto filled = device.master().save().cache;
+  REQUIRE(filled.entries[3][0].valid);
+  for (size_t index = 0; index < 16; index++) {
+    INFO(index);
+    CHECK(filled.entries[3][0].data[index] == (index % 2 == 0 ? 0 : 9));
+  }
+  CHECK(bus_owner(device) == 0);
+  CHECK(bus_lease_cycles(device) != 0);
+  CHECK(device.slave().pc() == 0x06000100);
+  CHECK(device.slave().r(5) == 0);
+  CHECK_FALSE(device.slave_bus().can_access(0x06000100, false));
+
+  const auto saved = serialize_x32_state(save_x32_state(device));
+  const auto parsed = parse_x32_state(saved);
+  REQUIRE(parsed);
+  CHECK(parsed->base.bus_lease_owner == 0);
+  CHECK(parsed->base.bus_requester == 1);
+  CHECK(parsed->master.cache.entries[3][0].valid);
+  X32 restored(cartridge, master, slave);
+  restored.power_on();
+  REQUIRE(restore_x32_state(restored, *parsed));
+  CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
+
+  CHECK(device.master().step() == 1);
+  CHECK(restored.master().step() == 1);
+  CHECK(device.master().pc() == 0x06000008);
+  CHECK(restored.master().pc() == 0x06000008);
+  REQUIRE(advance_until(device, [&] { return device.slave().r(5) == 5; }));
+  REQUIRE(advance_until(restored, [&] { return restored.slave().r(5) == 5; }));
+  device.advance_mclk(3);
+  restored.advance_mclk(3);
+  CHECK(serialize_x32_state(save_x32_state(device)) ==
+        serialize_x32_state(save_x32_state(restored)));
+}
+
 TEST_CASE("X32 dynamic-memory leases include programmed precharge delays",
           "[x32]")
 {
