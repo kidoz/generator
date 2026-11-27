@@ -632,6 +632,8 @@ std::vector<uint8_t> serialize_x32_state(const X32State &state)
   write_bsc_release(w, state.slave.bsc);
   w.u8(state.master.interrupt_block);
   w.u8(state.slave.interrupt_block);
+  w.u8(state.master.irl_delay);
+  w.u8(state.slave.irl_delay);
   return w.take_payload();
 }
 
@@ -743,7 +745,9 @@ parse_x32_state(std::span<const uint8_t> payload)
              r.remaining() ==
                  2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 + 6 + 2 ||
              r.remaining() ==
-                 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 + 6 + 2 + 2) {
+                 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 + 6 + 2 + 2 ||
+             r.remaining() == 2 * 4 * 64 * 16 + 6 + 28 + 7 + 36 + 1 + 30 + 5 +
+                                  6 + 2 + 2 + 2) {
     read_cache_data(r, state.master.cache);
     read_cache_data(r, state.slave.cache);
     read_pipeline(r, state.master);
@@ -772,6 +776,10 @@ parse_x32_state(std::span<const uint8_t> payload)
     if (r.has(2)) {
       state.master.interrupt_block = r.u8();
       state.slave.interrupt_block = r.u8();
+    }
+    if (r.has(2)) {
+      state.master.irl_delay = r.u8();
+      state.slave.irl_delay = r.u8();
     }
     legacy_clock = false;
   } else if (r.remaining() != 0) {

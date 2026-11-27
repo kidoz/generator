@@ -94,6 +94,10 @@ Sh2Cache::Entry &Sh2Cache::replacement(uint32_t address)
 
 void Sh2Cache::fill(Entry &entry, size_t way, uint32_t address)
 {
+  if (m_cpu.m_dmac.blocks_cpu()) {
+    m_cpu.m_cpu_bus_wait = true;
+    return;
+  }
   const uint32_t line = address & ~0xFu;
   const uint32_t target = address & 0xC;
   for (uint32_t offset = 0; offset < 16; offset += 4) {
@@ -202,6 +206,10 @@ void Sh2Cache::write(uint32_t address, uint32_t size, uint32_t value)
       for (size_t way = 0; way < 4; way++)
         m_entries[way][line_index(address)].lru = entry.lru;
     }
+    return;
+  }
+  if (m_cpu.m_dmac.blocks_cpu()) {
+    m_cpu.m_cpu_bus_wait = true;
     return;
   }
   if (area == 0 && (m_ccr & 1)) {

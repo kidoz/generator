@@ -2014,6 +2014,183 @@ TEST_CASE("SH-2 DMAC fixed priority completes channel 0 before channel 1",
 }
 
 
+TEST_CASE("SH-2 burst DMAC arbitrates external CPU accesses", "[sh2]")
+{
+  auto bus = make_bus();
+  put32(bus, 0x200, 0x11223344);
+  put32(bus, 0x300, 0x55667788);
+  for (uint32_t address = 0x100; address < 0x110; address += 2)
+    put16(bus, address, 0x0009);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  auto &channel = configured.dmac.channels[0];
+  channel.sar = 0x200;
+  channel.dar = 0x400;
+  channel.tcr = 1;
+  channel.chcr = 0x5A15;
+  channel.unit_cycles = 0;
+  channel.active = true;
+  configured.dmac.dmaor = 1;
+
+  SECTION("uncached instruction fetch waits for burst completion")
+  {
+    cpu.restore(configured);
+    cpu.invalidate_fetch();
+    bus.bus_events.clear();
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x100);
+    CHECK(bus.memory[0x400] == 0x11);
+    CHECK(bus.memory[0x403] == 0x44);
+    REQUIRE(bus.bus_events.size() == 2);
+    CHECK(bus.bus_events[0].address == 0x200);
+    CHECK(bus.bus_events[1].address == 0x400);
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x102);
+  }
+
+  SECTION("cached instruction with an external operand waits")
+  {
+    put16(bus, 0x100, 0x6312);
+    configured.cache.ccr = 1;
+    auto &entry = configured.cache.entries[0][16];
+    entry.valid = true;
+    for (size_t offset = 0; offset < entry.data.size(); offset += 2) {
+      const uint16_t op = offset == 0 ? 0x6312 : 0x0009;
+      entry.data[offset] = op >> 8;
+      entry.data[offset + 1] = op & 0xFF;
+    }
+    cpu.restore(configured);
+    cpu.set_r(1, 0x300);
+    cpu.invalidate_fetch();
+    bus.bus_events.clear();
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x100);
+    CHECK(cpu.r(3) == 0);
+    REQUIRE(bus.bus_events.size() == 2);
+    CHECK(bus.bus_events[0].address == 0x200);
+    CHECK(bus.bus_events[1].address == 0x400);
+
+    CHECK(cpu.step() == 5);
+    CHECK(cpu.pc() == 0x102);
+    CHECK(cpu.r(3) == 0x55667788);
+  }
+
+  SECTION("cached instruction executes in parallel with burst DMA")
+  {
+    configured.cache.ccr = 1;
+    auto &entry = configured.cache.entries[0][16];
+    entry.valid = true;
+    for (size_t offset = 0; offset < entry.data.size(); offset += 2) {
+      entry.data[offset] = 0;
+      entry.data[offset + 1] = 9;
+    }
+    cpu.restore(configured);
+    cpu.invalidate_fetch();
+    bus.bus_events.clear();
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x102);
+    CHECK(bus.memory[0x400] == 0x11);
+    CHECK(bus.memory[0x403] == 0x44);
+    REQUIRE(bus.bus_events.size() == 2);
+    CHECK(bus.bus_events[0].address == 0x200);
+    CHECK(bus.bus_events[1].address == 0x400);
+  }
+}
+
+
+TEST_CASE("SH-2 cycle-steal DMAC alternates external bus access", "[sh2]")
+{
+  auto bus = make_bus();
+  put32(bus, 0x200, 0x11223344);
+  put32(bus, 0x204, 0x55667788);
+  for (uint32_t address = 0x100; address < 0x110; address += 2)
+    put16(bus, address, 0x0009);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  auto &channel = configured.dmac.channels[0];
+  channel.sar = 0x200;
+  channel.dar = 0x400;
+  channel.tcr = 2;
+  channel.chcr = 0x5A05;
+  channel.unit_cycles = 1;
+  channel.active = true;
+  configured.dmac.dmaor = 1;
+
+  SECTION("uncached CPU accesses alternate with transfer units")
+  {
+    for (uint32_t address = 0x100; address < 0x110; address += 2)
+      put16(bus, address, 0x2122);
+    cpu.restore(configured);
+    cpu.set_r(1, 0x500);
+    cpu.set_r(2, 0xAABBCCDD);
+    cpu.invalidate_fetch();
+    bus.bus_events.clear();
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x100);
+    CHECK(bus.memory[0x400] == 0x11);
+    CHECK(bus.memory[0x404] == 0);
+    REQUIRE(bus.bus_events.size() == 2);
+    CHECK(bus.bus_events[0].address == 0x200);
+    CHECK(bus.bus_events[1].address == 0x400);
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x102);
+    CHECK(bus.memory[0x404] == 0);
+    REQUIRE(bus.bus_events.size() == 5);
+    CHECK(bus.bus_events[2].address == 0x100);
+    CHECK(bus.bus_events[3].address == 0x104);
+    CHECK(bus.bus_events[4].address == 0x500);
+    CHECK(bus.bus_events[4].write);
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x102);
+    CHECK(bus.memory[0x404] == 0x55);
+    CHECK(bus.memory[0x407] == 0x88);
+    REQUIRE(bus.bus_events.size() == 7);
+    CHECK(bus.bus_events[5].address == 0x204);
+    CHECK(bus.bus_events[6].address == 0x404);
+  }
+
+  SECTION("cached instructions proceed during either bus owner slot")
+  {
+    configured.cache.ccr = 1;
+    auto &entry = configured.cache.entries[0][16];
+    entry.valid = true;
+    for (size_t offset = 0; offset < entry.data.size(); offset += 2) {
+      entry.data[offset] = 0;
+      entry.data[offset + 1] = 9;
+    }
+    cpu.restore(configured);
+    cpu.invalidate_fetch();
+    bus.bus_events.clear();
+
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x102);
+    CHECK(bus.memory[0x400] == 0x11);
+    CHECK(bus.memory[0x404] == 0);
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x104);
+    CHECK(bus.memory[0x404] == 0);
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() == 0x106);
+    CHECK(bus.memory[0x404] == 0x55);
+    CHECK(bus.memory[0x407] == 0x88);
+    REQUIRE(bus.bus_events.size() == 4);
+    CHECK(bus.bus_events[0].address == 0x200);
+    CHECK(bus.bus_events[1].address == 0x400);
+    CHECK(bus.bus_events[2].address == 0x204);
+    CHECK(bus.bus_events[3].address == 0x404);
+  }
+}
+
+
 TEST_CASE("SH-2 BSC registers honor masks and longword write keys", "[sh2]")
 {
   auto bus = make_bus();
@@ -2867,6 +3044,49 @@ TEST_CASE("SH-2 IRL pins use auto or external vectors while level asserted",
   }
   cpu.set_irl_level(0);
   CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+
+TEST_CASE("SH-2 IRL recognition follows synchronization-read latency", "[sh2]")
+{
+  auto bus = make_bus();
+  put32(bus, 0x110C, 0x500);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  configured.sr = 0;
+
+  SECTION("external read delays recognition for four following cycles")
+  {
+    cpu.restore(configured);
+    peripheral_read32(cpu, bus, 0x300);
+    cpu.set_irl_level(8);
+    for (size_t i = 0; i < 4; i++) {
+      put16(bus, cpu.pc(), 0x0009);
+      CHECK(cpu.step() == 1);
+      CHECK(cpu.pc() != 0x500);
+    }
+    put16(bus, cpu.pc(), 0x0009);
+    CHECK(cpu.step() == 9);
+    CHECK(cpu.pc() == 0x500);
+    CHECK(cpu.sr() == 0x80);
+  }
+
+  SECTION("on-chip read leaves one cycle before recognition")
+  {
+    cpu.restore(configured);
+    peripheral_read32(cpu, bus, 0xFFFFFF80);
+    cpu.set_irl_level(8);
+    put16(bus, cpu.pc(), 0x0009);
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.pc() != 0x500);
+    put16(bus, cpu.pc(), 0x0009);
+    CHECK(cpu.step() == 9);
+    CHECK(cpu.pc() == 0x500);
+    CHECK(cpu.sr() == 0x80);
+  }
+  cpu.set_irl_level(0);
 }
 
 

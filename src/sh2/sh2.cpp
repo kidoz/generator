@@ -373,6 +373,10 @@ Sh2::Sh2(Sh2BusInterface &bus) : m_bus(bus), m_cache(*this), m_dmac(*this)
 
 uint32_t Sh2::bus_read(uint32_t address, uint32_t size)
 {
+  if (!m_dmac_access && m_dmac.blocks_cpu()) {
+    m_cpu_bus_wait = true;
+    return 0;
+  }
   if (address < 0xFFFFFE00 && m_write_buffer != 0) {
     m_stall_cycles += m_write_buffer;
     m_write_buffer = 0;
@@ -392,6 +396,10 @@ uint32_t Sh2::bus_read(uint32_t address, uint32_t size)
 
 void Sh2::bus_write(uint32_t address, uint32_t size, uint32_t value)
 {
+  if (!m_dmac_access && m_dmac.blocks_cpu()) {
+    m_cpu_bus_wait = true;
+    return;
+  }
   const uint32_t wait = m_bsc.access_wait_states(
       address, true, m_bus.access_wait_states(address, true));
   if (address < 0xFFFFFE00) {
@@ -430,6 +438,7 @@ uint8_t Sh2::read8(uint32_t address)
 {
   if (address_error(address, 1))
     return 0;
+  m_irl_delay = address >= 0xFFFFFE00 ? 2 : 5;
   if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
     return m_frt.read(address);
   if (address == 0xFFFFFE71 || address == 0xFFFFFE72)
@@ -449,6 +458,8 @@ uint16_t Sh2::read16(uint32_t address, bool pc_relative, bool instruction)
 {
   if (address_error(address, 2, pc_relative))
     return 0;
+  if (!instruction)
+    m_irl_delay = address >= 0xFFFFFE00 ? 2 : 5;
   if (address >= 0xFFFFFFE2 && address <= 0xFFFFFFFA)
     return m_bsc.read16(address);
   if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
@@ -479,6 +490,8 @@ uint32_t Sh2::read32(uint32_t address, bool pc_relative, bool instruction)
 {
   if (address_error(address, 4, pc_relative))
     return 0;
+  if (!instruction)
+    m_irl_delay = address >= 0xFFFFFE00 ? 2 : 5;
   if (address >= 0xFFFFFFE0 && address <= 0xFFFFFFF8)
     return m_bsc.read32(address);
   if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
@@ -625,7 +638,8 @@ uint32_t Sh2::advance_cycles(uint32_t cycles)
     request_interrupt(m_intc.frt_compare_vector(), m_intc.frt_priority());
   if (m_frt.overflow_interrupt_pending())
     request_interrupt(m_intc.frt_overflow_vector(), m_intc.frt_priority());
-  if (m_intc.irl_level() != 0)
+  m_irl_delay -= std::min<uint32_t>(m_irl_delay, cycles);
+  if (m_irl_delay == 0 && m_intc.irl_level() != 0)
     request_interrupt(m_intc.irl_vector(), m_intc.irl_level());
   const uint32_t drain = m_write_fresh && cycles != 0 ? cycles - 1 : cycles;
   m_write_buffer -= std::min(m_write_buffer, drain);
@@ -674,6 +688,7 @@ void Sh2::reset()
   m_write_buffer = 0;
   m_write_fresh = false;
   m_interrupt_block = false;
+  m_irl_delay = 0;
 }
 
 uint16_t Sh2::fetch16()
@@ -836,6 +851,7 @@ Sh2::RetryState Sh2::retry_state() const
           m_fetch_ahead,
           m_write_fresh,
           m_interrupt_block,
+          m_irl_delay,
           m_bsc.save()};
 }
 
@@ -867,17 +883,21 @@ void Sh2::restore_retry_state(const RetryState &state)
   m_fetch_ahead = state.fetch_ahead;
   m_write_fresh = state.write_fresh;
   m_interrupt_block = state.interrupt_block;
+  m_irl_delay = state.irl_delay;
   m_bsc.restore(state.bsc);
 }
 
 uint32_t Sh2::step()
 {
   (void)m_bus.take_access_wait();
+  m_cpu_bus_wait = false;
   const RetryState checkpoint = retry_state();
   const uint32_t cycles = execute_step();
-  if (!m_bus.take_access_wait())
+  const bool bus_wait = m_bus.take_access_wait();
+  if (!m_cpu_bus_wait && !bus_wait)
     return advance_cycles(cycles);
   restore_retry_state(checkpoint);
+  m_cpu_bus_wait = false;
   return advance_cycles(1);
 }
 

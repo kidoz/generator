@@ -351,6 +351,15 @@ void Sh2Dmac::advance_channel(Channel &channel, uint32_t &credits)
   }
 }
 
+bool Sh2Dmac::blocks_cpu() const
+{
+  const auto blocks = [](const Channel &channel) {
+    return channel.active &&
+           ((channel.chcr & 0x10) || channel.unit_cycles <= 1);
+  };
+  return blocks(m_channels[0]) || blocks(m_channels[1]);
+}
+
 void Sh2Dmac::advance(uint32_t cycles)
 {
   m_cycle_credit += cycles;
@@ -383,7 +392,9 @@ void Sh2Dmac::advance(uint32_t cycles)
       if (selected->tcr == 0)
         selected->tcr = 0x1000000;
     }
+    m_cpu.m_dmac_access = true;
     advance_channel(*selected, m_cycle_credit);
+    m_cpu.m_dmac_access = false;
     if (round_robin)
       m_next_channel = 1 - selected_index;
   }

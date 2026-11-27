@@ -1220,7 +1220,7 @@ TEST_CASE("X32 bitmap registers latch once at HBlank clock 668", "[x32]")
   CHECK(state->video.bitmap_mode == 0x8002);
   CHECK(state->video.shift == 1);
 
-  std::vector<uint8_t> legacy(saved.begin(), saved.end() - 8328);
+  std::vector<uint8_t> legacy(saved.begin(), saved.end() - 8330);
   const auto legacy_parsed = parse_x32_state(legacy);
   REQUIRE(legacy_parsed);
   CHECK_FALSE(legacy_parsed->base.video.bitmap_latched);
@@ -1432,8 +1432,8 @@ TEST_CASE("X32 DMAC transfers account for source and destination waits",
   put16(master, 0x10E, 0x0009);
   device.master().invalidate_fetch();
   device.master().set_dreq(0, true);
-  CHECK(device.master().step() == 3);
-  CHECK(device.master().step() == 1);
+  CHECK(device.master().step() == 2);
+  CHECK(device.master().step() == 4);
   CHECK(device.master_bus().read32(0x06000000) == 0x11223344);
 }
 
@@ -2176,7 +2176,9 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   auto device_storage = std::make_unique<X32>(cartridge, master, slave);
   X32 &device = *device_storage;
   device.power_on();
-  auto configured = device.master().save();
+  auto configured_storage =
+      std::make_unique<Sh2::SavedState>(device.master().save());
+  auto &configured = *configured_storage;
   configured.intc.icr = 0x0101;
   configured.intc.irl_level = 8;
   configured.intc.irl_vector = 0x55;
@@ -2192,6 +2194,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   configured.fetch_data = 0x00090009;
   configured.write_buffer = 4;
   configured.interrupt_block = 1;
+  configured.irl_delay = 4;
   configured.fetch_ahead[0] = {1, 0x108, 0x00090009};
   configured.fetch_ahead[1] = {1, 0x10C, 0x00090009};
   configured.bsc.bcr1 = 0x0123;
@@ -2208,7 +2211,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   configured.bsc.last_read = 1;
   configured.bsc.access_gap = 1;
   device.master().restore(configured);
-  auto base_storage = std::make_unique<X32::BaseState>(device.base_state());
+  auto base_storage = std::make_unique<X32::BaseState>();
   auto &base = *base_storage;
   base.clock_accumulator = 5;
   device.restore_base_state(base);
@@ -2227,6 +2230,8 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(parsed->master.fetch_ahead[1].data == 0x00090009);
   CHECK(parsed->master.interrupt_block == 1);
   CHECK(parsed->slave.interrupt_block == 0);
+  CHECK(parsed->master.irl_delay == 4);
+  CHECK(parsed->slave.irl_delay == 0);
   CHECK(parsed->base.clock_accumulator == 5);
   CHECK(parsed->base.sh2_half == 0);
   CHECK(parsed->master.bsc.bcr1 == 0x0123);
@@ -2239,22 +2244,29 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   REQUIRE(restore_x32_state(restored, *parsed));
   CHECK(serialize_x32_state(save_x32_state(restored)) == saved);
 
+  auto without_irl_delay = saved;
+  without_irl_delay.resize(without_irl_delay.size() - 2);
+  const auto irl_delay_legacy = parse_x32_state(without_irl_delay);
+  REQUIRE(irl_delay_legacy);
+  CHECK(irl_delay_legacy->master.irl_delay == 0);
+  CHECK(irl_delay_legacy->slave.irl_delay == 0);
+
   auto without_interrupt_block = saved;
-  without_interrupt_block.resize(without_interrupt_block.size() - 2);
+  without_interrupt_block.resize(without_interrupt_block.size() - 4);
   const auto interrupt_block_legacy = parse_x32_state(without_interrupt_block);
   REQUIRE(interrupt_block_legacy);
   CHECK(interrupt_block_legacy->master.interrupt_block == 0);
   CHECK(interrupt_block_legacy->slave.interrupt_block == 0);
 
   auto without_release = saved;
-  without_release.resize(without_release.size() - 4);
+  without_release.resize(without_release.size() - 6);
   const auto release_legacy = parse_x32_state(without_release);
   REQUIRE(release_legacy);
   CHECK(release_legacy->master.bsc.self_refresh_release == 0);
   CHECK(release_legacy->master.bsc.last_area == 2);
 
   auto without_idle = saved;
-  without_idle.resize(without_idle.size() - 10);
+  without_idle.resize(without_idle.size() - 12);
   const auto idle_legacy = parse_x32_state(without_idle);
   REQUIRE(idle_legacy);
   CHECK(idle_legacy->master.bsc.wcr == 0x1234);
@@ -2263,7 +2275,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(idle_legacy->master.bsc.access_gap == 2);
 
   auto legacy = saved;
-  legacy.resize(legacy.size() - 8328);
+  legacy.resize(legacy.size() - 8330);
   const auto legacy_parsed = parse_x32_state(legacy);
   REQUIRE(legacy_parsed);
   CHECK(legacy_parsed->master.intc.icr == 0x8000);
@@ -2278,6 +2290,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(legacy_parsed->master.fetch_valid == 0);
   CHECK(legacy_parsed->master.write_buffer == 0);
   CHECK(legacy_parsed->master.interrupt_block == 0);
+  CHECK(legacy_parsed->master.irl_delay == 0);
   CHECK_FALSE(legacy_parsed->master.fetch_ahead[0].valid);
   CHECK_FALSE(legacy_parsed->master.fetch_ahead[1].valid);
   CHECK(legacy_parsed->master.bsc.bcr1 == 0x03F0);
@@ -2299,7 +2312,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK_FALSE(legacy_device->master().save().dmac.module_pending[0]);
 
   auto without_cache_data = saved;
-  without_cache_data.resize(without_cache_data.size() - 8315);
+  without_cache_data.resize(without_cache_data.size() - 8317);
   const auto cache_legacy = parse_x32_state(without_cache_data);
   REQUIRE(cache_legacy);
   CHECK(cache_legacy->master.intc.irl_vector == 0x55);
@@ -2311,7 +2324,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(cache_legacy->master.write_buffer == 0);
 
   auto without_refresh = saved;
-  without_refresh.resize(without_refresh.size() - 15);
+  without_refresh.resize(without_refresh.size() - 17);
   const auto refresh_legacy = parse_x32_state(without_refresh);
   REQUIRE(refresh_legacy);
   CHECK(refresh_legacy->base.bus_refresh_cycles == 0);
@@ -2319,7 +2332,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(refresh_legacy->master.bsc.refresh_pending);
 
   auto without_bsc = saved;
-  without_bsc.resize(without_bsc.size() - 45);
+  without_bsc.resize(without_bsc.size() - 47);
   const auto bsc_legacy = parse_x32_state(without_bsc);
   REQUIRE(bsc_legacy);
   CHECK(bsc_legacy->master.bsc.bcr1 == 0x03F0);
@@ -2328,7 +2341,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(bsc_legacy->base.clock_accumulator == 5);
 
   auto without_subclock = saved;
-  without_subclock.resize(without_subclock.size() - 46);
+  without_subclock.resize(without_subclock.size() - 48);
   const auto subclock_legacy = parse_x32_state(without_subclock);
   REQUIRE(subclock_legacy);
   CHECK(subclock_legacy->base.clock_accumulator == 3);
@@ -2336,7 +2349,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(subclock_legacy->master.fetch_ahead[0].valid == 1);
 
   auto without_split_fetches = saved;
-  without_split_fetches.resize(without_split_fetches.size() - 82);
+  without_split_fetches.resize(without_split_fetches.size() - 84);
   const auto split_fetch_legacy = parse_x32_state(without_split_fetches);
   REQUIRE(split_fetch_legacy);
   CHECK_FALSE(split_fetch_legacy->master.fetch_ahead[0].valid);
@@ -2344,7 +2357,7 @@ TEST_CASE("X32 interrupt and SCI state tails load legacy payloads", "[x32]")
   CHECK(split_fetch_legacy->base.bus_handoff_cycles == 0);
 
   auto without_handshake = saved;
-  without_handshake.resize(without_handshake.size() - 84);
+  without_handshake.resize(without_handshake.size() - 86);
   const auto handshake_legacy = parse_x32_state(without_handshake);
   REQUIRE(handshake_legacy);
   CHECK(handshake_legacy->base.bus_lease_cycles == 12);

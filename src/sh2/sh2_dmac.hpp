@@ -41,6 +41,7 @@ public:
   void set_module_request(size_t channel, bool asserted);
   void set_nmi();
   void advance(uint32_t cycles);
+  bool blocks_cpu() const;
 
   bool completion_pending(size_t channel) const;
   bool take_address_error();
