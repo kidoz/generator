@@ -7,6 +7,8 @@
 
 core_sources = files(
   'machine.cpp',
+  'bounded_file.cpp',
+  'bounded_file.hpp',
   'emulator_core.cpp',
   'emulator_core_impl.cpp',
   'media_detect.cpp',

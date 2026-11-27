@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "state_files.hpp"
+#include "bounded_file.hpp"
 
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
+#include <cerrno>
 
-#if !defined(_WIN32)
-#include <fcntl.h>
+#if defined(_WIN32)
+#include <atomic>
+#include <io.h>
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -86,75 +90,63 @@ std::filesystem::path state_battery_file(uint64_t media_id,
 std::expected<std::vector<uint8_t>, StateError>
 state_read_bounded(const std::filesystem::path &path, std::uintmax_t max_bytes)
 {
-  std::error_code ec;
-  const auto file_size = std::filesystem::file_size(path, ec);
-  if (ec) {
-    return std::unexpected(StateError::Io);
-  }
-  if (file_size > max_bytes) {
-    return std::unexpected(StateError::Corrupt);
-  }
-
-  std::ifstream in{path, std::ios::binary};
-  if (!in) {
-    return std::unexpected(StateError::Io);
-  }
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                            std::istreambuf_iterator<char>());
-  if (data.size() > max_bytes) {
-    return std::unexpected(StateError::Corrupt);
-  }
-  return data;
+  auto bytes = read_bounded_file(path, max_bytes);
+  if (!bytes)
+    return std::unexpected(bytes.error() == FileReadError::TooLarge
+                               ? StateError::Corrupt
+                               : StateError::Io);
+  return std::move(*bytes);
 }
 
 std::expected<void, StateError>
 state_write_atomic(const std::filesystem::path &path,
                    std::span<const uint8_t> bytes)
 {
-  std::error_code ec;
-  std::filesystem::path temp = path;
-  temp += ".tmp";
-
-  {
-    std::ofstream out{temp, std::ios::binary | std::ios::trunc};
-    if (!out) {
-      return std::unexpected(StateError::Io);
-    }
-    out.write(reinterpret_cast<const char *>(bytes.data()),
-              (std::streamsize)bytes.size());
-    out.flush();
-    if (!out) {
-      out.close();
-      std::filesystem::remove(temp, ec);
-      return std::unexpected(StateError::Io);
-    }
-  }
-
-#if !defined(_WIN32)
-  const int fd = ::open(temp.c_str(), O_RDONLY);
-  if (fd >= 0) {
-    (void)::fsync(fd);
-    (void)::close(fd);
-  }
-  std::filesystem::permissions(temp,
-                               std::filesystem::perms::owner_read |
-                                   std::filesystem::perms::owner_write,
-                               std::filesystem::perm_options::replace, ec);
-  ec.clear();
-#endif
-
-  std::filesystem::rename(temp, path, ec);
+  std::filesystem::path temp;
+  std::FILE *out = nullptr;
 #if defined(_WIN32)
-  if (ec) {
-    std::filesystem::remove(path, ec);
-    std::filesystem::rename(temp, path, ec);
+  static std::atomic<unsigned long long> sequence{0};
+  do {
+    temp = path;
+    temp += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." +
+            std::to_wstring(sequence.fetch_add(1));
+    out = _wfopen(temp.c_str(), L"wbx");
+  } while (!out && errno == EEXIST);
+#else
+  std::string name = path.string() + ".tmp.XXXXXX";
+  const int fd = ::mkstemp(name.data());
+  if (fd < 0)
+    return std::unexpected(StateError::Io);
+  temp = name;
+  out = ::fdopen(fd, "wb");
+  if (!out) {
+    ::close(fd);
+    ::unlink(temp.c_str());
   }
 #endif
-  if (ec) {
-    std::filesystem::remove(temp, ec);
+  if (!out)
     return std::unexpected(StateError::Io);
-  }
-  return {};
+
+  bool ok = (bytes.empty() ||
+             std::fwrite(bytes.data(), 1, bytes.size(), out) == bytes.size()) &&
+            std::fflush(out) == 0;
+#if defined(_WIN32)
+  ok = ok && _commit(_fileno(out)) == 0;
+#else
+  ok = ok && ::fsync(fd) == 0;
+#endif
+  if (std::fclose(out) != 0)
+    ok = false;
+#if defined(_WIN32)
+  if (ok && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+    return {};
+#else
+  if (ok && ::rename(temp.c_str(), path.c_str()) == 0)
+    return {};
+#endif
+  std::error_code ec;
+  std::filesystem::remove(temp, ec);
+  return std::unexpected(StateError::Io);
 }
 
 std::vector<uint8_t> state_serialize(std::span<const StateChunk> chunks)

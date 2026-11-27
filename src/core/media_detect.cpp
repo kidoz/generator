@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "media_detect.hpp"
+#include "bounded_file.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 
 namespace generator {
 
@@ -109,25 +109,13 @@ std::expected<std::vector<uint8_t>, std::string>
 read_media_file(std::string_view filename)
 {
   const std::filesystem::path path{std::string(filename)};
-  std::error_code ec;
-  const auto file_size = std::filesystem::file_size(path, ec);
-  if (ec) {
-    return std::unexpected("cannot open media file: " + std::string(filename));
+  auto data = read_bounded_file(path, kMaxCartridgeBytes);
+  if (!data) {
+    if (data.error() == FileReadError::TooLarge)
+      return std::unexpected("cartridge image is too large");
+    return std::unexpected("cannot open media file: " + path.string());
   }
-  if (file_size > kMaxCartridgeBytes) {
-    return std::unexpected("cartridge image is too large");
-  }
-
-  std::ifstream in{path, std::ios::binary};
-  if (!in) {
-    return std::unexpected("cannot open media file: " + std::string(filename));
-  }
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                            std::istreambuf_iterator<char>());
-  if (data.size() > kMaxCartridgeBytes) {
-    return std::unexpected("cartridge image is too large");
-  }
-  return data;
+  return std::move(*data);
 }
 
 }  // namespace generator

@@ -4,12 +4,14 @@
  * after the load must track the timeline that was never interrupted. */
 
 #include "core/machine.hpp"
+#include "core/state_files.hpp"
 #include "core/state_v3.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <barrier>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +20,7 @@
 #include <fstream>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace generator;
@@ -733,4 +736,36 @@ TEST_CASE("a VDP clock past one dot is rejected", "[state_v3]")
   REQUIRE_FALSE(result.has_value());
   CHECK(result.error() == StateError::Corrupt);
   CHECK(machine.frame_count() == frames);
+}
+
+TEST_CASE("concurrent saves publish a complete file and respect read limits",
+          "[state_files]")
+{
+  TempStateDir dir;
+  const auto path = dir.path() / "shared.gst";
+  const std::vector<uint8_t> first(65536, 0x4A);
+  const std::vector<uint8_t> second(65536, 0x82);
+  // A sibling named shared.gst.tmp can belong to another application.
+  const auto sibling = dir.path() / "shared.gst.tmp";
+  REQUIRE(state_write_atomic(sibling, second));
+  bool first_ok = false;
+  std::barrier start(2);
+  std::thread writer([&] {
+    start.arrive_and_wait();
+    first_ok = state_write_atomic(path, first).has_value();
+  });
+  start.arrive_and_wait();
+  auto other = state_write_atomic(path, second);
+  writer.join();
+  REQUIRE(first_ok);
+  REQUIRE(other);
+  auto preserved = state_read_bounded(sibling, second.size());
+  REQUIRE(preserved);
+  CHECK(*preserved == second);
+  auto bytes = state_read_bounded(path, first.size());
+  REQUIRE(bytes);
+  CHECK((*bytes == first || *bytes == second));
+  auto oversized = state_read_bounded(path, first.size() - 1);
+  REQUIRE_FALSE(oversized);
+  CHECK(oversized.error() == StateError::Corrupt);
 }

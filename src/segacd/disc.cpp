@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "disc.hpp"
+#include "core/bounded_file.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -161,24 +162,13 @@ std::expected<void, std::string> hash_file(Fnv1a64 &hash, const FileEntry &file)
 std::expected<std::string, std::string>
 read_cue(const std::filesystem::path &path)
 {
-  std::error_code ec;
-  const auto size = std::filesystem::file_size(path, ec);
-  if (ec) {
+  auto bytes = read_bounded_file(path, kMaxCueBytes);
+  if (!bytes) {
+    if (bytes.error() == FileReadError::TooLarge)
+      return std::unexpected("CUE sheet is larger than 1 MiB");
     return std::unexpected("cannot open CUE sheet: " + path.string());
   }
-  if (size > kMaxCueBytes) {
-    return std::unexpected("CUE sheet is larger than 1 MiB");
-  }
-  std::ifstream in{path, std::ios::binary};
-  if (!in) {
-    return std::unexpected("cannot open CUE sheet: " + path.string());
-  }
-  std::string text((std::istreambuf_iterator<char>(in)),
-                   std::istreambuf_iterator<char>());
-  if (text.size() > kMaxCueBytes) {
-    return std::unexpected("CUE sheet is larger than 1 MiB");
-  }
-  return text;
+  return std::string(bytes->begin(), bytes->end());
 }
 
 std::expected<uint64_t, std::string> calculate_identity(

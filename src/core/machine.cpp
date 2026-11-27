@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine.hpp"
+#include "media_detect.hpp"
 
 #include "state_files.hpp"
 #include "state_v3.hpp"
@@ -258,37 +259,10 @@ void Machine::update_expansion_bus()
 
 std::expected<void, std::string> Machine::load_rom(std::string_view filename)
 {
-  const std::filesystem::path path{std::string(filename)};
-  std::error_code ec;
-  const auto file_size = std::filesystem::file_size(path, ec);
-  if (ec) {
-    return std::unexpected("cannot open ROM file: " + std::string(filename));
-  }
-  if (file_size > kMaxRomBytes) {
-    return std::unexpected("ROM image is too large");
-  }
-
-  std::ifstream in{path, std::ios::binary};
-  if (!in) {
-    return std::unexpected("cannot open ROM file: " + std::string(filename));
-  }
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                            std::istreambuf_iterator<char>());
-  if (data.size() > kMaxRomBytes) {
-    return std::unexpected("ROM image is too large");
-  }
-
-  auto result = load_rom_mem(data);
-  if (!result) {
-    return result;
-  }
-
-  const std::string name(filename);
-  const size_t slash = name.find_last_of("/\\");
-  std::snprintf(m_leafname.data(), m_leafname.size(), "%s",
-                slash == std::string::npos ? name.c_str()
-                                           : name.c_str() + slash + 1);
-  return {};
+  auto data = read_media_file(filename);
+  if (!data)
+    return std::unexpected(data.error());
+  return load_rom_mem(*data, filename);
 }
 
 std::expected<void, std::string>
@@ -1257,25 +1231,10 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
   }
 
   const std::filesystem::path path{std::string(filename)};
-  std::error_code ec;
-  const auto file_size = std::filesystem::file_size(path, ec);
-  if (ec) {
-    return std::unexpected(StateError::Io);
-  }
-  if (file_size > kMaxStateBytes) {
-    return std::unexpected(StateError::Corrupt);
-  }
-
-  std::ifstream in{path, std::ios::binary};
-  if (!in) {
-    return std::unexpected(StateError::Io);
-  }
-  std::vector<uint8_t> blob((std::istreambuf_iterator<char>(in)),
-                            std::istreambuf_iterator<char>());
-  if (blob.size() > kMaxStateBytes) {
-    return std::unexpected(StateError::Corrupt);
-  }
-  auto chunks = StateV3::deserialize(blob);
+  auto blob = state_read_bounded(path, kMaxStateBytes);
+  if (!blob)
+    return std::unexpected(blob.error());
+  auto chunks = StateV3::deserialize(*blob);
   if (!chunks) {
     return std::unexpected(chunks.error() == StateV3Error::UnsupportedVersion
                                ? StateError::UnsupportedVersion
