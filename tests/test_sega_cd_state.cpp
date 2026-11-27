@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "core/machine.hpp"
+#include "core/state_files.hpp"
 #include "segacd/firmware.hpp"
 #include "segacd/state.hpp"
 
@@ -252,6 +253,7 @@ TEST_CASE("Machine Sega CD state round trip is byte identical",
 TEST_CASE("Sega CD state rejects a different disc without applying state",
           "[sega_cd][state]")
 {
+  BatteryDirectory directory;
   const std::filesystem::path root{"test_segcd_identity_files"};
   const std::filesystem::path path{"test_segcd_identity.gst"};
   auto first = make_machine();
@@ -268,6 +270,23 @@ TEST_CASE("Sega CD state rejects a different disc without applying state",
   REQUIRE_FALSE(result);
   CHECK(result.error() == StateError::WrongRom);
   CHECK(second.sega_cd_debug()->word_ram()[0x60] == 0x33);
+  REQUIRE(first.save_state_slot(0));
+  REQUIRE(second.save_state_slot(0));
+  first.sega_cd_debug()->word_ram()[0x60] = 0;
+  REQUIRE(first.load_state_slot(0));
+  CHECK(first.sega_cd_debug()->word_ram()[0x60] == 0x77);
+  REQUIRE(second.load_state_slot(0));
+  CHECK(second.sega_cd_debug()->word_ram()[0x60] == 0x33);
+
+  const auto legacy = state_slot_file(state_fnv1a64(make_bios()), 1);
+  REQUIRE(first.save_state(legacy.string()));
+  CHECK(first.state_slot_date(1) != 0);
+  REQUIRE(first.load_state_slot(1));
+  CHECK(second.state_slot_date(1) == 0);
+  auto missing = second.load_state_slot(1);
+  REQUIRE_FALSE(missing);
+  CHECK(missing.error() == StateError::NoSlot);
+
   std::filesystem::remove(path);
   std::filesystem::remove_all(root);
 }

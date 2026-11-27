@@ -237,6 +237,7 @@ private:
   std::filesystem::path user_data_dir() const;
   std::filesystem::path rom_state_dir() const;
   std::filesystem::path state_slot_path(int slot) const;
+  std::filesystem::path readable_slot_path(int slot) const;
   std::filesystem::path battery_path() const;
   void flush_battery();
   void restore_battery();

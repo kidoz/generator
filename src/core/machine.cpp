@@ -1719,11 +1719,42 @@ std::filesystem::path Machine::rom_state_dir() const
 
 std::filesystem::path Machine::state_slot_path(int slot) const
 {
-  const std::filesystem::path dir = rom_state_dir();
-  if (dir.empty()) {
+  auto dir = rom_state_dir();
+  if (dir.empty())
     return {};
+  if (m_sega_cd) {
+    const auto prefix = m_x32 ? "cd32x-" : "cd-";
+    dir /= prefix + std::to_string(m_sega_cd->disc().identity());
   }
   return dir / ("slot" + std::to_string(slot) + ".gst");
+}
+
+std::filesystem::path Machine::readable_slot_path(int slot) const
+{
+  const auto path = state_slot_path(slot);
+  std::error_code ec;
+  if (!m_sega_cd || path.empty() || std::filesystem::exists(path, ec) || ec)
+    return path;
+
+  // BIOS-only slots predate per-disc directories. Offer one only when
+  // the stored system and disc match. load_state validates the entire state.
+  const auto legacy = path.parent_path().parent_path() / path.filename();
+  auto blob = state_read_bounded(legacy, kMaxStateBytes);
+  if (!blob)
+    return path;
+  auto chunks = StateV3::deserialize(*blob);
+  if (!chunks)
+    return path;
+  bool system_matches = false;
+  bool disc_matches = false;
+  for (const auto &chunk : *chunks) {
+    ChunkReader r{chunk.data};
+    if (chunk.id == fourcc("SYS0"))
+      system_matches = r.u8() == static_cast<uint8_t>(system_kind()) && r.ok();
+    if (chunk.id == fourcc("SCD0"))
+      disc_matches = r.u64() == m_sega_cd->disc().identity() && r.ok();
+  }
+  return system_matches && disc_matches ? legacy : path;
 }
 
 std::filesystem::path Machine::battery_path() const
@@ -1774,7 +1805,7 @@ std::expected<void, StateError> Machine::load_state_slot(int slot)
     return std::unexpected(StateError::NotLoaded);
   }
 
-  const std::filesystem::path path = state_slot_path(slot);
+  const std::filesystem::path path = readable_slot_path(slot);
   if (path.empty()) {
     return std::unexpected(StateError::Io);
   }
@@ -1792,7 +1823,7 @@ time_t Machine::state_slot_date(int slot) const
   if (slot < 0 || slot >= kStateSlotCount) {
     return 0;
   }
-  const std::filesystem::path path = state_slot_path(slot);
+  const std::filesystem::path path = readable_slot_path(slot);
   if (path.empty()) {
     return 0;
   }
