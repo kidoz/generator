@@ -738,6 +738,35 @@ TEST_CASE("a VDP clock past one dot is rejected", "[state_v3]")
   CHECK(machine.frame_count() == frames);
 }
 
+TEST_CASE(
+    "68K open bus survives a checkpoint and defaults to zero for old states",
+    "[state_machine]")
+{
+  TempStateDir dir;
+  auto path = dir.path() / "bus.gst";
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_painter_rom(0x8000, 0x200)));
+  machine.run_frame();
+  auto &bus = const_cast<Z80Bus &>(machine.z80_bus_debug());
+  bus.set_bank(0x500000);  // Z80 window on unmapped 68K space.
+  bus.write_byte(0x8000, 0xA5);
+  REQUIRE(machine.save_state(path.string()));
+  bus.write_byte(0x8000, 0x77);
+  REQUIRE(machine.load_state(path.string()));
+  CHECK(bus.read_word_68k(0x8000) == 0xA5A5);
+
+  auto chunks = StateV3::deserialize(read_file(path.string().c_str()));
+  REQUIRE(chunks);
+  for (auto &chunk : *chunks) {
+    if (chunk.id == fourcc("BORD"))
+      chunk.data.resize(14);  // v3 before the bus latch
+  }
+  std::erase_if(*chunks, [](const auto &c) { return c.id == fourcc("CHKS"); });
+  REQUIRE(state_write_atomic(path, state_serialize(*chunks)));
+  REQUIRE(machine.load_state(path.string()));
+  CHECK(bus.read_word_68k(0x8000) == 0);
+}
+
 TEST_CASE("concurrent saves publish a complete file and respect read limits",
           "[state_files]")
 {
