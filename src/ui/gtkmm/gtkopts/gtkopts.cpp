@@ -60,6 +60,8 @@ static t_opts gtkopts_opts[] = {
     {"sega_cd_bios", "local file path", "", "Sega CD BIOS file (128 KiB)"},
     {"sega_cd_region", "japan, north-america, europe", "japan",
      "Region of the selected Sega CD BIOS"},
+    {"x32_master_boot", "local file path", "", "32X master SH-2 boot ROM"},
+    {"x32_slave_boot", "local file path", "", "32X slave SH-2 boot ROM"},
     {"loglevel", "integer (0-7)", "1", "logging level"},
     {"debugsound", "on, off", "off", "extra sound debug logging"},
     {"statusbar", "on, off", "off", "status bar on main window (fps counter)"},

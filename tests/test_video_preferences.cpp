@@ -416,12 +416,12 @@ TEST_CASE("firmware preferences validate BIOS paths and restore the region",
   PreferencesDialog preferences(parent, [] {}, [](int) {});
   preferences.present();
   spin_for(100ms);
-  auto find_path = [&] {
-    return find_in_windows(parent, [](auto *widget) {
+  auto find_path = [&](const char *title = "BIOS file") {
+    return find_in_windows(parent, [title](auto *widget) {
       return ADW_IS_ENTRY_ROW(widget) &&
              std::strcmp(
                  adw_preferences_row_get_title(ADW_PREFERENCES_ROW(widget)),
-                 "BIOS file") == 0;
+                 title) == 0;
     });
   };
   auto *path = find_path();
@@ -442,6 +442,27 @@ TEST_CASE("firmware preferences validate BIOS paths and restore the region",
     std::ofstream out{bad_bios};
     out << "short";
   }
+  auto *master = find_path("Master SH-2 BIOS file");
+  auto *slave = find_path("Slave SH-2 BIOS file");
+  REQUIRE(master != nullptr);
+  REQUIRE(slave != nullptr);
+  gtk_editable_set_text(GTK_EDITABLE(master), bad_bios.c_str());
+  g_signal_emit_by_name(master, "apply");
+  CHECK(FirmwareSettings::load().x32_master_boot == bad_bios.string());
+  CHECK_FALSE(FirmwareSettings::load().media_options().x32_firmware);
+  gtk_editable_set_text(GTK_EDITABLE(slave), bad_bios.c_str());
+  g_signal_emit_by_name(slave, "apply");
+  REQUIRE(FirmwareSettings::load().media_options().x32_firmware);
+  CHECK(FirmwareSettings::load().sega_cd_bios == bios.string());
+  gtk_editable_set_text(GTK_EDITABLE(master), bios.c_str());
+  g_signal_emit_by_name(master, "apply");
+  CHECK(FirmwareSettings::load().x32_master_boot == bad_bios.string());
+  REQUIRE(find_in_windows(parent, [](auto *widget) {
+            return GTK_IS_LABEL(widget) &&
+                   gtk_widget_has_css_class(widget, "error") &&
+                   std::strstr(gtk_label_get_text(GTK_LABEL(widget)),
+                               "32X master");
+          }) != nullptr);
   gtk_editable_set_text(GTK_EDITABLE(path), bad_bios.c_str());
   g_signal_emit_by_name(path, "apply");
   CHECK(FirmwareSettings::load().sega_cd_bios == bios.string());
@@ -468,4 +489,16 @@ TEST_CASE("firmware preferences validate BIOS paths and restore the region",
         bios.string());
   REQUIRE(row(parent, "BIOS region") != nullptr);
   CHECK(adw_combo_row_get_selected(row(parent, "BIOS region")) == 2);
+  master = find_path("Master SH-2 BIOS file");
+  slave = find_path("Slave SH-2 BIOS file");
+  REQUIRE(master != nullptr);
+  REQUIRE(slave != nullptr);
+  CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(master))) ==
+        bad_bios.string());
+  CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(slave))) ==
+        bad_bios.string());
+  gtk_editable_set_text(GTK_EDITABLE(master), "");
+  g_signal_emit_by_name(master, "apply");
+  CHECK_FALSE(FirmwareSettings::load().media_options().x32_firmware);
+  CHECK(FirmwareSettings::load().sega_cd_bios == bios.string());
 }

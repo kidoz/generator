@@ -23,9 +23,10 @@ private:
   void populate_video_page(AdwPreferencesPage *page);
   void populate_audio_page(AdwPreferencesPage *page);
   void populate_firmware_page(AdwPreferencesPage *page);
-  void browse_sega_cd_bios();
-  void on_firmware_changed();
-  void firmware_feedback(const std::string &message, bool error);
+  void browse_bios(AdwEntryRow *row, const char *title, bool x32 = false);
+  void on_firmware_changed(bool x32 = false);
+  void firmware_feedback(const std::string &message, bool error,
+                         bool x32 = false);
   void on_video_changed();
   void update_video_descriptions();
   void reset_video();
@@ -66,5 +67,10 @@ private:
   AdwComboRow *m_bios_region_row{nullptr};
   GtkWidget *m_bios_browse_button{nullptr};
   GtkLabel *m_bios_feedback{nullptr};
+  AdwEntryRow *m_x32_master_row{nullptr};
+  AdwEntryRow *m_x32_slave_row{nullptr};
+  GtkWidget *m_x32_master_browse_button{nullptr};
+  GtkWidget *m_x32_slave_browse_button{nullptr};
+  GtkLabel *m_x32_feedback{nullptr};
   Glib::RefPtr<Gio::Cancellable> m_bios_cancellable;
 };

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string_view>
+#include <utility>
 
 namespace generator::gtkui {
 
@@ -13,6 +14,10 @@ FirmwareSettings FirmwareSettings::load()
   FirmwareSettings settings;
   if (const char *path = gtkopts_getvalue("sega_cd_bios"))
     settings.sega_cd_bios = path;
+  if (const char *path = gtkopts_getvalue("x32_master_boot"))
+    settings.x32_master_boot = path;
+  if (const char *path = gtkopts_getvalue("x32_slave_boot"))
+    settings.x32_slave_boot = path;
   if (const char *region = gtkopts_getvalue("sega_cd_region")) {
     if (std::string_view(region) == "north-america")
       settings.sega_cd_region = SegaCdRegion::NorthAmerica;
@@ -25,11 +30,12 @@ FirmwareSettings FirmwareSettings::load()
 bool FirmwareSettings::save() const
 {
   // The option file stores one unquoted value per line, up to 1023 bytes.
-  if (sega_cd_bios.find_first_of("\r\n") != std::string::npos ||
-      sega_cd_bios.find('\0') != std::string::npos ||
-      sega_cd_bios.size() > 1000 ||
-      (!sega_cd_bios.empty() && sega_cd_bios.back() == ' '))
-    return false;
+  for (const auto *path : {&sega_cd_bios, &x32_master_boot, &x32_slave_boot}) {
+    if (path->find_first_of("\r\n") != std::string::npos ||
+        path->find('\0') != std::string::npos || path->size() > 1000 ||
+        (!path->empty() && path->back() == ' '))
+      return false;
+  }
   const char *region = "japan";
   switch (sega_cd_region) {
   case SegaCdRegion::Japan:
@@ -44,10 +50,20 @@ bool FirmwareSettings::save() const
     return false;
   }
   return gtkopts_setvalue("sega_cd_bios", sega_cd_bios.c_str()) == 0 &&
-         gtkopts_setvalue("sega_cd_region", region) == 0;
+         gtkopts_setvalue("sega_cd_region", region) == 0 &&
+         gtkopts_setvalue("x32_master_boot", x32_master_boot.c_str()) == 0 &&
+         gtkopts_setvalue("x32_slave_boot", x32_slave_boot.c_str()) == 0;
 }
 
 std::expected<void, std::string> FirmwareSettings::validate() const
+{
+  auto valid = validate_sega_cd();
+  if (!valid)
+    return valid;
+  return validate_x32();
+}
+
+std::expected<void, std::string> FirmwareSettings::validate_sega_cd() const
 {
   if (sega_cd_bios.empty())
     return {};
@@ -63,11 +79,33 @@ std::expected<void, std::string> FirmwareSettings::validate() const
   return {};
 }
 
+std::expected<void, std::string> FirmwareSettings::validate_x32() const
+{
+  for (const auto &[path, role] : {std::pair{&x32_master_boot, "master"},
+                                   std::pair{&x32_slave_boot, "slave"}}) {
+    if (path->empty())
+      continue;
+    const std::string name = std::string("32X ") + role + " boot ROM";
+    std::error_code error;
+    const auto size = std::filesystem::file_size(*path, error);
+    if (error)
+      return std::unexpected("Cannot open the selected " + name + " file.");
+    if (size == 0 || size > 64u * 1024u)
+      return std::unexpected("The " + name + " must be 1 byte to 64 KiB.");
+    std::ifstream input{*path, std::ios::binary};
+    if (!input || input.peek() == std::ifstream::traits_type::eof())
+      return std::unexpected("Cannot read the selected " + name + " file.");
+  }
+  return {};
+}
+
 MediaLoadOptions FirmwareSettings::media_options() const
 {
   MediaLoadOptions options;
   if (!sega_cd_bios.empty())
     options.sega_cd_firmware = SegaCdFirmware{sega_cd_bios, sega_cd_region};
+  if (!x32_master_boot.empty() && !x32_slave_boot.empty())
+    options.x32_firmware = X32Firmware{x32_master_boot, x32_slave_boot};
   return options;
 }
 

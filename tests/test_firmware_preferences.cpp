@@ -144,6 +144,95 @@ TEST_CASE(
   CHECK(settings.validate());
 }
 
+TEST_CASE("32X BIOS paths persist and load a cartridge through the public API",
+          "[firmware][preferences][x32]")
+{
+  FirmwareFixture fixture;
+  CHECK_FALSE(FirmwareSettings::load().media_options().x32_firmware);
+  const auto master = fixture.root / "32X master BIOS.bin";
+  const auto slave = fixture.root / "32X slave BIOS.bin";
+  fixture.binary(master, 2048);
+  fixture.binary(slave, 1024);
+  FirmwareSettings saved;
+  saved.x32_master_boot = master.string();
+  saved.x32_slave_boot = slave.string();
+  REQUIRE(saved.validate());
+  REQUIRE(saved.save());
+  const auto config = fixture.root / "generator.conf";
+  REQUIRE(gtkopts_save(config.c_str()) == 0);
+  fixture.clear();
+  REQUIRE(gtkopts_load(config.c_str()) == 0);
+  REQUIRE(FirmwareSettings::load() == saved);
+  const auto options = FirmwareSettings::load().media_options();
+  REQUIRE(options.x32_firmware);
+  CHECK(options.x32_firmware->master_boot == master);
+  CHECK(options.x32_firmware->slave_boot == slave);
+  CHECK_FALSE(options.attach_32x);
+
+  const auto game = fixture.root / "game.32x";
+  fixture.binary(game, 4096);
+  EmulatorCore core{std::make_unique<NullAudio>(),
+                    std::make_unique<NullVideo>(),
+                    std::make_shared<NullLogger>()};
+  REQUIRE(core.load_media(game.string(), options));
+  CHECK(core.media_info().system == SystemKind::X32);
+  REQUIRE(FirmwareSettings{}.save());
+  CHECK_FALSE(FirmwareSettings::load().media_options().x32_firmware);
+}
+
+TEST_CASE("32X BIOS selection can be saved one file at a time",
+          "[firmware][preferences][x32]")
+{
+  FirmwareFixture fixture;
+  for (const bool master : {true, false}) {
+    FirmwareSettings settings;
+    auto &path = master ? settings.x32_master_boot : settings.x32_slave_boot;
+    path = (fixture.root / "boot.bin").string();
+    fixture.binary(path, 1024);
+    REQUIRE(settings.validate());
+    REQUIRE(settings.save());
+    CHECK(FirmwareSettings::load() == settings);
+    CHECK_FALSE(settings.media_options().x32_firmware);
+  }
+}
+
+TEST_CASE("32X BIOS validation checks both files and preserves other settings",
+          "[firmware][preferences][x32]")
+{
+  FirmwareFixture fixture;
+  for (const bool master : {true, false}) {
+    FirmwareSettings settings;
+    auto &path = master ? settings.x32_master_boot : settings.x32_slave_boot;
+    const std::string role = master ? "master" : "slave";
+    path = (fixture.root / (role + ".bin")).string();
+    auto missing = settings.validate();
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().find(role) != std::string::npos);
+    for (const auto size : {0u, 65537u}) {
+      fixture.binary(path, size);
+      CHECK_FALSE(settings.validate_x32());
+    }
+    for (const auto size : {1u, 65536u}) {
+      fixture.binary(path, size);
+      CHECK(settings.validate_x32());
+    }
+    REQUIRE(settings.save());
+    for (const auto &unsafe :
+         {std::string("bios.bin\nx32_master_boot = other"),
+          std::string("bios\0.bin", 9), std::string(1024, 'a'),
+          std::string("bios.bin ")}) {
+      auto invalid = settings;
+      (master ? invalid.x32_master_boot : invalid.x32_slave_boot) = unsafe;
+      CHECK_FALSE(invalid.save());
+      CHECK(FirmwareSettings::load() == settings);
+    }
+    settings.sega_cd_bios = (fixture.root / "missing-cd.bin").string();
+    CHECK(settings.validate_x32());
+    CHECK_FALSE(settings.validate_sega_cd());
+    CHECK_FALSE(settings.validate());
+  }
+}
+
 TEST_CASE("firmware settings handle invalid regions and unsafe config values",
           "[firmware][preferences]")
 {

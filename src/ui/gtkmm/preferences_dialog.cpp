@@ -14,6 +14,29 @@
 
 namespace {
 
+AdwEntryRow *bios_row(AdwPreferencesGroup *group, const char *title,
+                      const std::string &path, GtkWidget *&button)
+{
+  auto *row = ADW_ENTRY_ROW(adw_entry_row_new());
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+  adw_entry_row_set_show_apply_button(row, true);
+  gtk_editable_set_text(GTK_EDITABLE(row), path.c_str());
+  button = gtk_button_new_with_label("Browse…");
+  gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+  adw_entry_row_add_suffix(row, button);
+  adw_preferences_group_add(group, GTK_WIDGET(row));
+  return row;
+}
+
+const char *x32_status(const generator::gtkui::FirmwareSettings &settings)
+{
+  if (settings.x32_master_boot.empty() && settings.x32_slave_boot.empty())
+    return "No 32X BIOS selected. Select the master and slave SH-2 boot ROMs.";
+  if (settings.x32_master_boot.empty() || settings.x32_slave_boot.empty())
+    return "Select both the master and slave SH-2 boot ROMs to load 32X games.";
+  return "32X boot ROMs ready. Open a 32X game to use them.";
+}
+
 AdwComboRow *combo_row(AdwPreferencesGroup *group, const char *title,
                        std::span<const generator::gtkui::VideoOption> options,
                        unsigned int selected)
@@ -72,6 +95,10 @@ PreferencesDialog::~PreferencesDialog()
   g_signal_handlers_disconnect_by_data(m_bios_path_row, this);
   g_signal_handlers_disconnect_by_data(m_bios_region_row, this);
   g_signal_handlers_disconnect_by_data(m_bios_browse_button, this);
+  g_signal_handlers_disconnect_by_data(m_x32_master_row, this);
+  g_signal_handlers_disconnect_by_data(m_x32_slave_row, this);
+  g_signal_handlers_disconnect_by_data(m_x32_master_browse_button, this);
+  g_signal_handlers_disconnect_by_data(m_x32_slave_browse_button, this);
   g_signal_handlers_disconnect_by_data(m_dialog, this);
   g_object_set_data(G_OBJECT(m_dialog), "preferences", nullptr);
   // The weak pointer must not outlive the C++ object that stores it.
@@ -133,16 +160,8 @@ void PreferencesDialog::populate_firmware_page(AdwPreferencesPage *page)
   adw_preferences_group_set_description(
       group, "Select a 128 KiB BIOS and its region. Changes apply the next "
              "time you open a disc.");
-  m_bios_path_row = ADW_ENTRY_ROW(adw_entry_row_new());
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(m_bios_path_row),
-                                "BIOS file");
-  adw_entry_row_set_show_apply_button(m_bios_path_row, true);
-  gtk_editable_set_text(GTK_EDITABLE(m_bios_path_row),
-                        settings.sega_cd_bios.c_str());
-  m_bios_browse_button = gtk_button_new_with_label("Browse…");
-  gtk_widget_set_valign(m_bios_browse_button, GTK_ALIGN_CENTER);
-  adw_entry_row_add_suffix(m_bios_path_row, m_bios_browse_button);
-  adw_preferences_group_add(group, GTK_WIDGET(m_bios_path_row));
+  m_bios_path_row =
+      bios_row(group, "BIOS file", settings.sega_cd_bios, m_bios_browse_button);
 
   m_bios_region_row = ADW_COMBO_ROW(adw_combo_row_new());
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(m_bios_region_row),
@@ -162,7 +181,7 @@ void PreferencesDialog::populate_firmware_page(AdwPreferencesPage *page)
   gtk_widget_set_margin_top(GTK_WIDGET(m_bios_feedback), 8);
   adw_preferences_group_add(group, GTK_WIDGET(m_bios_feedback));
   adw_preferences_page_add(page, group);
-  const auto valid = settings.validate();
+  const auto valid = settings.validate_sega_cd();
   firmware_feedback(!valid ? valid.error()
                     : settings.sega_cd_bios.empty()
                         ? "No BIOS selected. Browse for a BIOS file, "
@@ -178,52 +197,105 @@ void PreferencesDialog::populate_firmware_page(AdwPreferencesPage *page)
       G_CALLBACK(+[](PreferencesDialog *self) { self->on_firmware_changed(); }),
       this);
   g_signal_connect_swapped(
-      m_bios_browse_button, "clicked",
-      G_CALLBACK(+[](PreferencesDialog *self) { self->browse_sega_cd_bios(); }),
+      m_bios_browse_button, "clicked", G_CALLBACK(+[](PreferencesDialog *self) {
+        self->browse_bios(self->m_bios_path_row, "Select Sega CD BIOS");
+      }),
       this);
+
+  auto *x32_group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+  adw_preferences_group_set_title(x32_group, "Sega 32X");
+  adw_preferences_group_set_description(
+      x32_group, "Select the master and slave SH-2 boot ROMs. Changes apply "
+                 "the next time you open a 32X game.");
+  m_x32_master_row =
+      bios_row(x32_group, "Master SH-2 BIOS file", settings.x32_master_boot,
+               m_x32_master_browse_button);
+  m_x32_slave_row =
+      bios_row(x32_group, "Slave SH-2 BIOS file", settings.x32_slave_boot,
+               m_x32_slave_browse_button);
+  m_x32_feedback = GTK_LABEL(gtk_label_new(nullptr));
+  gtk_label_set_wrap(m_x32_feedback, true);
+  gtk_label_set_xalign(m_x32_feedback, 0);
+  gtk_widget_set_margin_top(GTK_WIDGET(m_x32_feedback), 8);
+  adw_preferences_group_add(x32_group, GTK_WIDGET(m_x32_feedback));
+  adw_preferences_page_add(page, x32_group);
+  const auto x32_valid = settings.validate_x32();
+  firmware_feedback(x32_valid ? x32_status(settings) : x32_valid.error(),
+                    !x32_valid, true);
+  for (auto *row : {m_x32_master_row, m_x32_slave_row})
+    g_signal_connect_swapped(row, "apply",
+                             G_CALLBACK(+[](PreferencesDialog *self) {
+                               self->on_firmware_changed(true);
+                             }),
+                             this);
+  g_signal_connect_swapped(m_x32_master_browse_button, "clicked",
+                           G_CALLBACK(+[](PreferencesDialog *self) {
+                             self->browse_bios(self->m_x32_master_row,
+                                               "Select 32X master SH-2 BIOS",
+                                               true);
+                           }),
+                           this);
+  g_signal_connect_swapped(m_x32_slave_browse_button, "clicked",
+                           G_CALLBACK(+[](PreferencesDialog *self) {
+                             self->browse_bios(self->m_x32_slave_row,
+                                               "Select 32X slave SH-2 BIOS",
+                                               true);
+                           }),
+                           this);
 }
 
 void PreferencesDialog::firmware_feedback(const std::string &message,
-                                          bool error)
+                                          bool error, bool x32)
 {
-  gtk_label_set_text(m_bios_feedback, message.c_str());
+  auto *label = x32 ? m_x32_feedback : m_bios_feedback;
+  gtk_label_set_text(label, message.c_str());
   if (error)
-    gtk_widget_add_css_class(GTK_WIDGET(m_bios_feedback), "error");
+    gtk_widget_add_css_class(GTK_WIDGET(label), "error");
   else
-    gtk_widget_remove_css_class(GTK_WIDGET(m_bios_feedback), "error");
+    gtk_widget_remove_css_class(GTK_WIDGET(label), "error");
 }
 
-void PreferencesDialog::on_firmware_changed()
+void PreferencesDialog::on_firmware_changed(bool x32)
 {
-  generator::gtkui::FirmwareSettings settings;
-  settings.sega_cd_bios = gtk_editable_get_text(GTK_EDITABLE(m_bios_path_row));
-  settings.sega_cd_region = static_cast<generator::SegaCdRegion>(
-      adw_combo_row_get_selected(m_bios_region_row));
-  auto valid = settings.validate();
+  auto settings = generator::gtkui::FirmwareSettings::load();
+  if (x32) {
+    settings.x32_master_boot =
+        gtk_editable_get_text(GTK_EDITABLE(m_x32_master_row));
+    settings.x32_slave_boot =
+        gtk_editable_get_text(GTK_EDITABLE(m_x32_slave_row));
+  } else {
+    settings.sega_cd_bios =
+        gtk_editable_get_text(GTK_EDITABLE(m_bios_path_row));
+    settings.sega_cd_region = static_cast<generator::SegaCdRegion>(
+        adw_combo_row_get_selected(m_bios_region_row));
+  }
+  auto valid = x32 ? settings.validate_x32() : settings.validate_sega_cd();
   if (!valid) {
-    firmware_feedback(valid.error(), true);
+    firmware_feedback(valid.error(), true, x32);
     return;
   }
   if (!settings.save()) {
     firmware_feedback("Could not save the BIOS settings. Use a shorter path "
                       "without line breaks or trailing spaces.",
-                      true);
+                      true, x32);
     return;
   }
-  firmware_feedback(settings.sega_cd_bios.empty()
+  firmware_feedback(x32 ? x32_status(settings)
+                    : settings.sega_cd_bios.empty()
                         ? "No BIOS selected. Sega CD discs require a BIOS."
                         : "128 KiB BIOS ready. Open a disc to use it.",
-                    false);
+                    false, x32);
 }
 
-void PreferencesDialog::browse_sega_cd_bios()
+void PreferencesDialog::browse_bios(AdwEntryRow *row, const char *title,
+                                    bool x32)
 {
   if (m_bios_cancellable)
     m_bios_cancellable->cancel();
   m_bios_cancellable = Gio::Cancellable::create();
   auto cancellable = m_bios_cancellable;
   auto chooser = Gtk::FileDialog::create();
-  chooser->set_title("Select Sega CD BIOS");
+  chooser->set_title(title);
   auto bios = Gtk::FileFilter::create();
   bios->set_name("BIOS files (*.bin, *.rom)");
   for (const char *pattern : {"*.bin", "*.BIN", "*.rom", "*.ROM"})
@@ -236,37 +308,37 @@ void PreferencesDialog::browse_sega_cd_bios()
   filters->append(all);
   chooser->set_filters(filters);
   chooser->set_default_filter(bios);
-  const std::string path = gtk_editable_get_text(GTK_EDITABLE(m_bios_path_row));
+  const std::string path = gtk_editable_get_text(GTK_EDITABLE(row));
   if (!path.empty())
     chooser->set_initial_file(Gio::File::create_for_path(path));
-  chooser->open(m_parent,
-                sigc::track_object(
-                    [this, chooser, cancellable](
-                        const Glib::RefPtr<Gio::AsyncResult> &result) {
-                      try {
-                        auto file = chooser->open_finish(result);
-                        if (cancellable->is_cancelled() || !m_dialog || !file)
-                          return;
-                        auto selected = file->get_path();
-                        if (selected.empty()) {
-                          firmware_feedback("Select a local BIOS file.", true);
-                          return;
-                        }
-                        gtk_editable_set_text(GTK_EDITABLE(m_bios_path_row),
-                                              selected.c_str());
-                        on_firmware_changed();
-                      } catch (const Gtk::DialogError &error) {
-                        if (!cancellable->is_cancelled() && m_dialog &&
-                            error.code() == Gtk::DialogError::Code::FAILED)
-                          firmware_feedback(
-                              "Could not open the BIOS file chooser.", true);
-                      } catch (const Glib::Error &error) {
-                        if (!cancellable->is_cancelled() && m_dialog)
-                          firmware_feedback(error.what(), true);
-                      }
-                    },
-                    *this),
-                cancellable);
+  chooser->open(
+      m_parent,
+      sigc::track_object(
+          [this, chooser, cancellable, row,
+           x32](const Glib::RefPtr<Gio::AsyncResult> &result) {
+            try {
+              auto file = chooser->open_finish(result);
+              if (cancellable->is_cancelled() || !m_dialog || !file)
+                return;
+              auto selected = file->get_path();
+              if (selected.empty()) {
+                firmware_feedback("Select a local BIOS file.", true, x32);
+                return;
+              }
+              gtk_editable_set_text(GTK_EDITABLE(row), selected.c_str());
+              on_firmware_changed(x32);
+            } catch (const Gtk::DialogError &error) {
+              if (!cancellable->is_cancelled() && m_dialog &&
+                  error.code() == Gtk::DialogError::Code::FAILED)
+                firmware_feedback("Could not open the BIOS file chooser.", true,
+                                  x32);
+            } catch (const Glib::Error &error) {
+              if (!cancellable->is_cancelled() && m_dialog)
+                firmware_feedback(error.what(), true, x32);
+            }
+          },
+          *this),
+      cancellable);
 }
 
 void PreferencesDialog::populate_video_page(AdwPreferencesPage *page)

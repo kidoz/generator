@@ -136,6 +136,7 @@ meson setup build --buildtype=release -Dui-backend=gtk4
 - `.smd` - Interleaved SMD format (auto-detected)
 - `.gen` - Genesis ROM files
 - `.md` / `.rom` - Raw ROM images using alternate extensions
+- `.32x` - Sega 32X cartridge images (requires master and slave SH-2 boot ROMs)
 - `.cue` / `.chd` - Sega CD disc images through `EmulatorCore::load_media()`
 
 Sega CD CHD loading uses [libchdr](https://github.com/rtissera/libchdr), a
@@ -158,6 +159,21 @@ file, and select the region matching that BIOS (Japan, North America, or
 Europe). You can also type a path and click the apply button. Settings are
 saved in the GTK4 configuration file and apply the next time you open a disc.
 The Open dialog lists both `.cue` and `.chd` disc images.
+
+For 32X games, open **Preferences → Firmware → Sega 32X** and select both the
+master and slave SH-2 BIOS files. Paths are saved between sessions and used
+the next time you open a 32X game. Only these two boot ROMs are used by the
+current core; a separate 68000 BIOS is not required. The Open dialog includes
+`.32x` files.
+
+For faster 32X playback on Linux, enable link-time optimization in a GTK4
+release build.
+
+```bash
+meson setup build-32x --buildtype=release -Dui-backend=gtk4 -Db_lto=true -Db_staticpic=false
+meson compile -C build-32x
+./build-32x/src/app/generator-gtk4 'roms/Mortal Kombat II (Japan, USA) (En).32x'
+```
 
 Sega CD loading through the core API accepts the same BIOS and region:
 
