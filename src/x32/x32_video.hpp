@@ -50,6 +50,7 @@ public:
   void write_palette_byte(uint32_t offset, uint8_t value);
   uint8_t read_framebuffer(uint32_t offset) const;
   void write_framebuffer(uint32_t offset, uint8_t value);
+  void write_framebuffer_word(uint32_t offset, uint16_t value);
 
   bool blank() const
   {

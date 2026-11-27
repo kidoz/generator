@@ -194,6 +194,20 @@ void X32Video::write_framebuffer(uint32_t offset, uint8_t value)
     m_framebuffers[!m_display_buffer][offset & (kFramebufferSize - 1)] = value;
 }
 
+void X32Video::write_framebuffer_word(uint32_t offset, uint16_t value)
+{
+  if (offset & kFramebufferSize) {
+    /* Overwrite image preserves each destination byte whose source is zero. */
+    write_framebuffer(offset, value >> 8);
+    write_framebuffer(offset + 1, value);
+  } else if (m_fill_remaining == 0) {
+    auto &buffer = m_framebuffers[!m_display_buffer];
+    const uint32_t index = offset & (kFramebufferSize - 2);
+    buffer[index] = value >> 8;
+    buffer[index + 1] = value;
+  }
+}
+
 void X32Video::start_fill()
 {
   m_fill_remaining = (m_fill_length & 0xFF) + 1;

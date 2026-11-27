@@ -178,9 +178,10 @@ public:
 private:
   uint16_t cartridge_word(uint32_t address, uint32_t base = 0) const;
   uint16_t main_read(uint32_t addr);
-  void main_write(uint32_t addr, uint16_t value);
+  void main_write(uint32_t addr, uint16_t value, bool upper, bool lower);
   uint8_t master_read8(uint32_t addr, bool master);
   void master_write8(uint32_t addr, uint8_t value, bool master);
+  void master_write16(uint32_t addr, uint16_t value, bool master);
   uint8_t self_refresh_owner() const;
   bool self_refresh_blocks(uint32_t addr) const;
   bool sh2_access_allowed(uint32_t addr) const;

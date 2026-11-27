@@ -119,12 +119,11 @@ public:
 
     auto candidate =
         std::make_unique<Machine>(m_audio, m_video, m_logger_owner);
-    candidate->attach_x32(
-        std::make_unique<X32>(data, boot->master, boot->slave));
     auto loaded = candidate->load_rom_mem(data, filename);
     if (!loaded) {
       return loaded;
     }
+    candidate->attach_x32_cartridge(boot->master, boot->slave);
     if (m_machine->rom_loaded()) {
       const auto saved = m_machine->save_sram();
       if (!saved) {

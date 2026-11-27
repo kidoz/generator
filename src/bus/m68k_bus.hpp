@@ -57,11 +57,12 @@ public:
   void attach_rom(const uint8_t *rom, std::size_t size);
   void attach_ram(uint8_t *ram /* 65536 bytes, borrowed */);
   void attach_expansion(M68kBusInterface *expansion, uint32_t rom_start = 0,
-                        uint32_t rom_end = 0)
+                        uint32_t rom_end = 0, bool has_x32 = false)
   {
     m_expansion = expansion;
     m_expansion_rom_start = rom_start;
     m_expansion_rom_end = rom_end;
+    m_expansion_high_start = has_x32 ? 0x840000 : 0x880000;
   }
   /* SRAM: enabled when the cart header declares a save area.
    * start/size are the 68K address range, write-protected per the
@@ -92,6 +93,10 @@ public:
     m_devices.interrupt_ack(level);
   }
 
+  void restore_open_bus(uint16_t value)
+  {
+    m_data_bus = value;
+  }
   uint16_t open_bus_value() const
   {
     return m_data_bus;
@@ -106,6 +111,7 @@ private:
   // Optional expansion RAM window inside the normal cartridge ROM decode.
   uint32_t m_expansion_rom_start = 0;
   uint32_t m_expansion_rom_end = 0;
+  uint32_t m_expansion_high_start = 0x880000;
   uint16_t m_data_bus = 0;
   /* SRAM (borrowed — the Machine owns the buffer) */
   uint8_t *m_sram = nullptr;

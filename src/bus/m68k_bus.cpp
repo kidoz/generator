@@ -60,7 +60,7 @@ int M68kBus::read(uint32_t addr, bool upper, bool lower, uint16_t *out)
   if (m_expansion != nullptr &&
       ((addr >= m_expansion_rom_start && addr < m_expansion_rom_end) ||
        (addr >= 0x200000 && addr < 0x480000) ||
-       (addr >= 0x880000 && addr < 0xA00000) ||
+       (addr >= m_expansion_high_start && addr < 0xA00000) ||
        (addr >= 0xA12000 && addr < 0xA16000))) {
     const int wait_states = m_expansion->read(addr, upper, lower, out);
     m_data_bus = *out;
@@ -131,7 +131,7 @@ int M68kBus::write(uint32_t addr, uint16_t data, bool upper, bool lower)
   if (m_expansion != nullptr &&
       ((addr >= m_expansion_rom_start && addr < m_expansion_rom_end) ||
        (addr >= 0x200000 && addr < 0x480000) ||
-       (addr >= 0x880000 && addr < 0xA00000) ||
+       (addr >= m_expansion_high_start && addr < 0xA00000) ||
        (addr >= 0xA12000 && addr < 0xA16000))) {
     m_data_bus = data;
     return m_expansion->write(addr, data, upper, lower);

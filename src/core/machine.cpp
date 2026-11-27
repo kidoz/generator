@@ -247,13 +247,21 @@ void Machine::attach_x32(std::unique_ptr<X32> x32)
   update_expansion_bus();
 }
 
+void Machine::attach_x32_cartridge(std::span<const uint8_t> master_boot,
+                                   std::span<const uint8_t> slave_boot)
+{
+  attach_x32(std::make_unique<X32>(m_rom, master_boot, slave_boot));
+}
+
 void Machine::update_expansion_bus()
 {
   if (m_sega_cd) {
     m_sega_cd->attach_main_expansion(m_x32 ? &m_x32->main_bus() : nullptr);
-    m_bus.attach_expansion(&m_sega_cd->main_bus(), 0x020000, 0x040000);
+    m_bus.attach_expansion(&m_sega_cd->main_bus(), 0x020000, 0x040000,
+                           m_x32 != nullptr);
   } else {
-    m_bus.attach_expansion(m_x32 ? &m_x32->main_bus() : nullptr);
+    m_bus.attach_expansion(m_x32 ? &m_x32->main_bus() : nullptr, 0, 0,
+                           m_x32 != nullptr);
   }
 }
 

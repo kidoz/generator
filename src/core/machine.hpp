@@ -116,6 +116,8 @@ public:
 
   void attach_sega_cd(std::unique_ptr<SegaCd> sega_cd);
   void attach_x32(std::unique_ptr<X32> x32);
+  void attach_x32_cartridge(std::span<const uint8_t> master_boot,
+                            std::span<const uint8_t> slave_boot);
   SystemKind system_kind() const override
   {
     return m_x32 && m_sega_cd ? SystemKind::SegaCdX32

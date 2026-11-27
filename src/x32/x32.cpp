@@ -253,7 +253,7 @@ uint16_t X32::main_read(uint32_t addr)
   return 0;
 }
 
-void X32::main_write(uint32_t addr, uint16_t value)
+void X32::main_write(uint32_t addr, uint16_t value, bool upper, bool lower)
 {
   if (addr == 0xA130F0 || addr == 0xA15104) {
     m_bank = value & 3;
@@ -324,9 +324,13 @@ void X32::main_write(uint32_t addr, uint16_t value)
   }
   if (addr >= 0x840000 && addr < 0x880000) {
     if ((m_adapter_control & 1) && !(m_interrupt_common & 0x8000)) {
-      const uint32_t offset = addr & 0x1FFFF;
-      m_video.write_framebuffer(offset, value >> 8);
-      m_video.write_framebuffer(offset + 1, value);
+      const uint32_t offset = addr - 0x840000;
+      if (upper && lower)
+        m_video.write_framebuffer_word(offset, value);
+      else if (upper)
+        m_video.write_framebuffer(offset, value >> 8);
+      else if (lower)
+        m_video.write_framebuffer(offset + 1, value);
     }
     return;
   }
@@ -491,6 +495,18 @@ void X32::master_write8(uint32_t addr, uint8_t value, bool master)
     m_video.write_framebuffer(addr & 0x1FFFF, value);
 }
 
+void X32::master_write16(uint32_t addr, uint16_t value, bool master)
+{
+  addr &= 0xDFFFFFFF;
+  if (addr >= 0x04000000 && addr < 0x04040000) {
+    if (m_interrupt_common & 0x8000)
+      m_video.write_framebuffer_word(addr - 0x04000000, value);
+    return;
+  }
+  master_write8(addr, value >> 8, master);
+  master_write8(addr + 1, value, master);
+}
+
 int X32::MainBus::read(uint32_t addr, bool, bool, uint16_t *out)
 {
   *out = m_owner.main_read(addr);
@@ -506,7 +522,7 @@ int X32::MainBus::write(uint32_t addr, uint16_t data, bool upper, bool lower)
     if (!lower)
       data = (data & 0xFF00) | (old & 0x00FF);
   }
-  m_owner.main_write(addr, data);
+  m_owner.main_write(addr, data, upper, lower);
   return 0;
 }
 
@@ -682,18 +698,15 @@ void X32::MasterBus::write16(uint32_t addr, uint16_t value)
 {
   if (!prepare_access(addr, true))
     return;
-  m_owner.master_write8(addr, value >> 8, m_master);
-  m_owner.master_write8(addr + 1, value, m_master);
+  m_owner.master_write16(addr, value, m_master);
 }
 
 void X32::MasterBus::write32(uint32_t addr, uint32_t value)
 {
   if (!prepare_access(addr, true))
     return;
-  m_owner.master_write8(addr, value >> 24, m_master);
-  m_owner.master_write8(addr + 1, value >> 16, m_master);
-  m_owner.master_write8(addr + 2, value >> 8, m_master);
-  m_owner.master_write8(addr + 3, value, m_master);
+  m_owner.master_write16(addr, value >> 16, m_master);
+  m_owner.master_write16(addr + 2, value, m_master);
 }
 
 void X32::advance_mclk(uint64_t ticks)

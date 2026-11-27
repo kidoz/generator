@@ -217,6 +217,25 @@ TEST_CASE("EmulatorCore loads X32 media with synthetic boot ROMs", "[x32]")
 }
 
 
+TEST_CASE("32X processors read the normalized cartridge after a copier header",
+          "[x32]")
+{
+  Machine machine(std::make_unique<NullAudio>(), std::make_unique<NullVideo>(),
+                  std::make_shared<NullLogger>());
+  std::vector<uint8_t> image(512 + 0x1000, 0);
+  std::copy_n("SEGA 32X", 8, image.begin() + 512 + 0x100);
+  put32(image, 512, 0x00FF0000);
+  put32(image, 512 + 4, 0x200);
+  put16(image, 512 + 0x200, 0x60FE);
+  REQUIRE(machine.load_rom_mem(image, "headered.32x"));
+  machine.attach_x32_cartridge({}, {});
+  machine.run_frame();
+  auto &bus = const_cast<Z80Bus &>(machine.z80_bus_debug());
+  bus.set_bank(0);
+  CHECK(bus.read_word_68k(0x8100) == 0x5345);
+  CHECK(machine.x32_debug()->master_bus().read16(0x02000100) == 0x5345);
+}
+
 TEST_CASE("X32 interleaves master and slave and dispatches INTS", "[x32]")
 {
   std::vector<uint8_t> cartridge(0x1000, 0);
@@ -498,11 +517,21 @@ TEST_CASE("X32 shares video registers palette and framebuffers", "[x32]")
   write_main(device, 0x840000, 0x1200);
   CHECK(read_main(device, 0x840000) == 0x1200);
   write_main(device, 0x840000, 0);
-  CHECK(read_main(device, 0x840000) == 0x1200);
+  CHECK(read_main(device, 0x840000) == 0);
+  write_main(device, 0x840002, 0xABCD);
   write_main(device, 0x860002, 0x0034);
+  CHECK(read_main(device, 0x840002) == 0xAB34);
+  write_main(device, 0x840002, 0x0034);
   CHECK(read_main(device, 0x840002) == 0x0034);
   device.master_bus().write16(0x20004000, 0x8000);
   device.master_bus().write16(0x24000004, 0x5678);
+  device.master_bus().write8(0x24000004, 0);
+  CHECK(device.master_bus().read16(0x24000004) == 0x5678);
+  device.master_bus().write32(0x24000008, 0xAABBCCDD);
+  device.master_bus().write32(0x24020008, 0x11000022);
+  CHECK(device.master_bus().read32(0x24000008) == 0x11BBCC22);
+  device.master_bus().write32(0x24000008, 0x00334400);
+  CHECK(device.master_bus().read32(0x24000008) == 0x00334400);
   device.master_bus().write16(0x20004000, 0);
   CHECK(read_main(device, 0x840004) == 0x5678);
   write_main(device, 0xA15180, 2);
@@ -513,6 +542,39 @@ TEST_CASE("X32 shares video registers palette and framebuffers", "[x32]")
   device.set_blanking(true, false);
   CHECK((read_main(device, 0xA1518A) & 1) == 0);
   CHECK((read_main(device, 0xA1518A) & 0xE000) == 0xA000);
+}
+
+TEST_CASE("68000 framebuffer writes honor the image window and byte strobes",
+          "[x32]")
+{
+  auto rom = make_x32_video_rom();
+  constexpr uint16_t program[] = {
+      0x33FC, 0x0001, 0x00A1, 0x5100, /* MOVE.W #1,$A15100: enable 32X */
+      0x41F9, 0x0084, 0x0000,         /* LEA $840000,A0: direct image */
+      0x30BC, 0xABCD,                 /* MOVE.W #$ABCD,(A0) */
+      0x10BC, 0x0012,                 /* MOVE.B #$12,(A0) */
+      0x117C, 0x0000, 0x0001,         /* MOVE.B #0,1(A0) */
+      0x3010,                         /* MOVE.W (A0),D0 */
+      0x33FC, 0x0034, 0x0086, 0x0000, /* MOVE.W #$0034,$860000: overwrite */
+      0x3210,                         /* MOVE.W (A0),D1 */
+      0x30BC, 0x0034,                 /* MOVE.W #$0034,(A0) */
+      0x3410,                         /* MOVE.W (A0),D2 */
+      0x60FE,                         /* BRA.S -2 */
+  };
+  size_t at = 0x200;
+  for (const auto word : program) {
+    put16(rom, at, word);
+    at += 2;
+  }
+  Machine machine(std::make_unique<NullAudio>(), std::make_unique<NullVideo>(),
+                  std::make_shared<NullLogger>());
+  REQUIRE(machine.load_rom_mem(rom));
+  machine.attach_x32_cartridge({}, {});
+  machine.run_frame();
+  REQUIRE_FALSE(machine.halted());
+  CHECK(machine.cpu().d(0) == 0x12CD);
+  CHECK(machine.cpu().d(1) == 0x1234);
+  CHECK(machine.cpu().d(2) == 0x0034);
 }
 
 TEST_CASE("X32 direct color composition honors priority and through", "[x32]")
