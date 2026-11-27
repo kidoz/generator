@@ -5,6 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
+#include <cstdio>
+#include <memory>
+#include <sys/select.h>
+#include <vector>
 
 TEST_CASE("a datagram from a host other than the peer is dropped", "[kaillera]")
 {
@@ -60,4 +64,30 @@ TEST_CASE("a datagram from a host other than the peer is dropped", "[kaillera]")
   socket_destroy(client);
   socket_destroy(peer);
   socket_subsystem_shutdown();
+}
+
+TEST_CASE("timed receives work with high-numbered POSIX descriptors",
+          "[kaillera]")
+{
+  std::vector<std::unique_ptr<std::FILE, decltype(&std::fclose)>> files;
+  do {
+    files.emplace_back(std::fopen("/dev/null", "r"), &std::fclose);
+    if (!files.back())
+      SKIP("descriptor limit too low for this test");
+  } while (fileno(files.back().get()) < FD_SETSIZE);
+
+  std::unique_ptr<netplay_socket_t, decltype(&socket_destroy)> receiver(
+      socket_create(), &socket_destroy);
+  if (!receiver)
+    SKIP("no additional descriptor available");
+  files.clear();
+  REQUIRE(socket_bind(receiver.get(), 0) == 0);
+  char byte = 0;
+  CHECK(socket_recv(receiver.get(), &byte, 1, 0) == 0);
+  CHECK(socket_recvfrom(receiver.get(), &byte, 1, nullptr, 0, nullptr, 0) == 0);
+  REQUIRE(socket_sendto(receiver.get(), "x", 1, "127.0.0.1",
+                        socket_get_local_port(receiver.get())) == 1);
+  CHECK(socket_recvfrom(receiver.get(), &byte, 1, nullptr, 0, nullptr, 100) ==
+        1);
+  CHECK(byte == 'x');
 }

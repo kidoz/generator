@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -177,33 +177,28 @@ int socket_sendto(netplay_socket_t *sock, const void *data, size_t len,
   return (int)sent;
 }
 
+static int wait_readable(int fd, int timeout_ms)
+{
+  // A negative timeout delegates blocking (or nonblocking mode) to recvfrom.
+  if (timeout_ms < 0)
+    return 1;
+  struct pollfd descriptor{fd, POLLIN, 0};
+  int ready = poll(&descriptor, 1, timeout_ms);
+  if (ready < 0)
+    snprintf(socket_error_buf, sizeof(socket_error_buf), "Poll failed: %s",
+             strerror(errno));
+  return ready;
+}
+
 int socket_recv(netplay_socket_t *sock, void *buf, size_t maxlen,
                 int timeout_ms)
 {
   if (sock == nullptr || sock->fd < 0)
     return -1;
 
-  /* Use select for timeout */
-  if (timeout_ms >= 0) {
-    fd_set readfds;
-    FD_ZERO(&readfds);
-    FD_SET(sock->fd, &readfds);
-
-    struct timeval tv;
-    tv.tv_sec = timeout_ms / 1000;
-    tv.tv_usec = (timeout_ms % 1000) * 1000;
-
-    int ret = select(sock->fd + 1, &readfds, nullptr, nullptr, &tv);
-    if (ret < 0) {
-      snprintf(socket_error_buf, sizeof(socket_error_buf), "Select failed: %s",
-               strerror(errno));
-      return -1;
-    }
-    if (ret == 0) {
-      /* Timeout */
-      return 0;
-    }
-  }
+  int ready = wait_readable(sock->fd, timeout_ms);
+  if (ready <= 0)
+    return ready;
 
   struct sockaddr_in from_addr;
   socklen_t addrlen = sizeof(from_addr);
@@ -238,27 +233,9 @@ int socket_recvfrom(netplay_socket_t *sock, void *buf, size_t maxlen,
   if (sock == nullptr || sock->fd < 0)
     return -1;
 
-  /* Use select for timeout */
-  if (timeout_ms >= 0) {
-    fd_set readfds;
-    FD_ZERO(&readfds);
-    FD_SET(sock->fd, &readfds);
-
-    struct timeval tv;
-    tv.tv_sec = timeout_ms / 1000;
-    tv.tv_usec = (timeout_ms % 1000) * 1000;
-
-    int ret = select(sock->fd + 1, &readfds, nullptr, nullptr, &tv);
-    if (ret < 0) {
-      snprintf(socket_error_buf, sizeof(socket_error_buf), "Select failed: %s",
-               strerror(errno));
-      return -1;
-    }
-    if (ret == 0) {
-      /* Timeout */
-      return 0;
-    }
-  }
+  int ready = wait_readable(sock->fd, timeout_ms);
+  if (ready <= 0)
+    return ready;
 
   struct sockaddr_in from_addr;
   socklen_t addrlen = sizeof(from_addr);
