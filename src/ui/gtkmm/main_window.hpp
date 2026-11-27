@@ -20,6 +20,7 @@ public:
 
   // Bottom status bar: emulation state pill (cyan running, red otherwise)
   void set_runtime_state(const Glib::ustring &text, bool running);
+  void set_system_name(const Glib::ustring &name);
   // Bottom status bar: name of the active audio output
   void set_audio_backend(const Glib::ustring &name);
   void set_netplay_status(const Glib::ustring &status);
@@ -45,6 +46,7 @@ private:
   Gtk::Box m_status_bar{Gtk::Orientation::HORIZONTAL};
   Gtk::Label m_fps_label;
   Gtk::Label m_system_label;
+  Gtk::Label m_system_subtitle;
   Gtk::Label m_audio_label;
   Gtk::Label m_state_label;
   Gtk::Button m_netplay_button{"Netplay"};

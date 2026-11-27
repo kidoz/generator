@@ -43,21 +43,25 @@ void GeneratorApp::load_rom_from_path(const std::string &path)
                       "loading another ROM.");
     return;
   }
-  // Stop the emulation thread to prevent race conditions during reset
+  if (!g_emulator_core)
+    return;
   m_emu_thread.stop();
-  if (g_emulator_core) {
-    auto options = generator::gtkui::FirmwareSettings::load().media_options();
-    auto res = g_emulator_core->load_media(path, options);
-    if (!res) {
-      auto message = res.error();
-      if (message.find("BIOS") != std::string::npos) {
-        if (!options.sega_cd_firmware)
-          message = "A Sega CD BIOS is required.";
-        message += "\n\nSelect the Sega CD BIOS and its region in "
-                   "Preferences → Firmware, then open the disc again.";
-      }
-      show_error_dialog("Failed to load ROM", message);
+  auto options = generator::gtkui::FirmwareSettings::load().media_options();
+  auto res = g_emulator_core->load_media(path, options);
+  if (!res) {
+    auto message = res.error();
+    if (message.find("32X") != std::string::npos) {
+      message += "\n\nSelect both the master and slave SH-2 BIOS files in "
+                 "Preferences → Firmware → Sega 32X, then open the game again.";
+    } else if (message.find("BIOS") != std::string::npos) {
+      if (!options.sega_cd_firmware)
+        message = "A Sega CD BIOS is required.";
+      message += "\n\nSelect the Sega CD BIOS and its region in "
+                 "Preferences → Firmware, then open the disc again.";
     }
+    m_emu_thread.start();
+    show_error_dialog("Failed to load ROM", message);
+    return;
   }
   m_emu_thread.start();
   m_emu_thread.set_emulation_running(true);
@@ -65,6 +69,8 @@ void GeneratorApp::load_rom_from_path(const std::string &path)
     m_pause_action->change_state(Glib::Variant<bool>::create(false));
   }
   if (m_main_window) {
+    m_main_window->set_system_name(
+        generator::system_name(g_emulator_core->media_info().system));
     m_main_window->set_runtime_state("Running", true);
   }
 }
@@ -151,11 +157,19 @@ void GeneratorApp::on_activate()
 
   // Start the emulation thread
   m_emu_thread.start();
-  m_emu_thread.set_emulation_running(true);  // Auto-start for now
+  const bool loaded = g_emulator_core && g_emulator_core->rom_loaded();
+  m_emu_thread.set_emulation_running(loaded);
 
   // Create the main window
   m_main_window = new MainWindow(m_emu_thread);
-  m_main_window->set_runtime_state("Running", true);
+  m_main_window->set_system_name(
+      generator::system_name(loaded ? g_emulator_core->media_info().system
+                                    : generator::SystemKind::MegaDrive));
+  // The built-in splash cartridge has no filename. Keep it animating while
+  // the window waits for the first game.
+  const bool playing_game = loaded && g_emulator_core->rom_name()[0] != '\0';
+  m_main_window->set_runtime_state(playing_game ? "Running" : "Ready",
+                                   playing_game);
   update_audio_status();
   add_window(*m_main_window);
   m_main_window->present();
@@ -192,7 +206,9 @@ void GeneratorApp::open_rom_dialog(Gtk::Window &parent)
   dialog->set_title("Open ROM");
 
   auto filter_roms = Gtk::FileFilter::create();
-  filter_roms->set_name("Genesis / Master System / Sega CD games");
+  filter_roms->set_name("Genesis / Master System / Sega CD / 32X games");
+  filter_roms->add_pattern("*.32x");
+  filter_roms->add_pattern("*.32X");
   filter_roms->add_pattern("*.bin");
   filter_roms->add_pattern("*.smd");
   filter_roms->add_pattern("*.gen");
@@ -235,6 +251,8 @@ void GeneratorApp::open_rom_dialog(Gtk::Window &parent)
 
 void GeneratorApp::on_action_pause()
 {
+  if (!g_emulator_core || !g_emulator_core->rom_loaded())
+    return;
   bool paused = false;
   m_pause_action->get_state(paused);
   paused = !paused;

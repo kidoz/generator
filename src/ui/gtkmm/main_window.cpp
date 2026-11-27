@@ -104,7 +104,7 @@ Gtk::Box *make_icon_label(const Glib::ustring &icon_name,
   return box;
 }
 
-Gtk::Box *make_title_widget()
+Gtk::Box *make_title_widget(Gtk::Label &subtitle)
 {
   auto *title = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
   title->set_valign(Gtk::Align::CENTER);
@@ -113,9 +113,8 @@ Gtk::Box *make_title_widget()
   name->add_css_class("generator-title");
   title->append(*name);
 
-  auto *subtitle = Gtk::make_managed<Gtk::Label>("Mega Drive / Genesis");
-  subtitle->add_css_class("generator-subtitle");
-  title->append(*subtitle);
+  subtitle.add_css_class("generator-subtitle");
+  title->append(subtitle);
 
   return title;
 }
@@ -176,6 +175,12 @@ void MainWindow::set_audio_backend(const Glib::ustring &name)
   m_audio_label.set_text(name);
 }
 
+void MainWindow::set_system_name(const Glib::ustring &name)
+{
+  m_system_label.set_text(name);
+  m_system_subtitle.set_text(name);
+}
+
 void MainWindow::set_netplay_status(const Glib::ustring &status)
 {
   m_netplay_button.set_label(status == "Disconnected" ? "Netplay"
@@ -212,8 +217,8 @@ void MainWindow::setup_ui()
   // Instantiate raw AdwHeaderBar and wrap it
   AdwHeaderBar *raw_header_bar = ADW_HEADER_BAR(adw_header_bar_new());
   m_header_bar = Glib::wrap(GTK_WIDGET(raw_header_bar));
-  adw_header_bar_set_title_widget(raw_header_bar,
-                                  GTK_WIDGET(make_title_widget()->gobj()));
+  adw_header_bar_set_title_widget(
+      raw_header_bar, GTK_WIDGET(make_title_widget(m_system_subtitle)->gobj()));
 
   // Open ROM button (suggested-action, packed at the start)
   auto *open_button = Gtk::make_managed<Gtk::Button>();
@@ -280,7 +285,6 @@ void MainWindow::setup_ui()
   style_status_label(m_state_label, "accent-red");
   m_status_bar.append(m_state_label);
 
-  m_system_label.set_text("Genesis / Mega Drive");
   style_status_label(m_system_label, "accent-cyan");
   m_status_bar.append(m_system_label);
 
