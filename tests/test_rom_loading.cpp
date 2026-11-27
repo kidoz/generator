@@ -255,6 +255,33 @@ TEST_CASE("a replacement cartridge does not inherit the last one's screen",
   CHECK_FALSE(machine.halted());
 }
 
+TEST_CASE("68000 reads Z80 bus acknowledge on the upper byte lane",
+          "[rom_loading]")
+{
+  auto machine = make_machine();
+  auto rom = make_rom(0x4000, 0x200);
+  constexpr uint16_t program[] = {
+      0x41F9, 0x00A1, 0x1100, /* LEA $A11100,A0 */
+      0x1010,                 /* MOVE.B (A0),D0 */
+      0x10BC, 0x0001,         /* MOVE.B #1,(A0): request bus */
+      0x1210,                 /* MOVE.B (A0),D1 */
+      0x10BC, 0x0000,         /* MOVE.B #0,(A0): release bus */
+      0x3410,                 /* MOVE.W (A0),D2 */
+      0x60FE,                 /* BRA.S -2 */
+  };
+  size_t at = 0x200;
+  for (const auto word : program) {
+    put_be16(rom, at, word);
+    at += 2;
+  }
+  REQUIRE(machine.load_rom_mem(rom));
+  machine.run_frame();
+  REQUIRE_FALSE(machine.halted());
+  CHECK((machine.cpu().d(0) & 1) == 1);
+  CHECK((machine.cpu().d(1) & 1) == 0);
+  CHECK((machine.cpu().d(2) & 0x0100) == 0x0100);
+}
+
 TEST_CASE("the version register describes the machine, not the cartridge",
           "[rom_loading]")
 {

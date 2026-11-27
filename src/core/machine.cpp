@@ -790,10 +790,9 @@ uint16_t Machine::io_read(uint32_t addr, bool, bool)
     }
   }
   if (page == 0x1100) {
-    /* BUSACK (bit 0): 0 = Z80 halted, bus granted to the 68K; 1 = Z80
-       running. The phase-1 grant is immediate once the request line is
-       set. Games poll this bit for 0 after writing 0x0100. */
-    return m_z80_busreq ? 0x0000 : 0x0001;
+    /* BUSACK is bit 0 of the byte at $A11100 (D8 on the 68K bus).
+     * The grant is immediate in this model and reads back as zero. */
+    return m_z80_busreq ? 0x0000 : 0x0100;
   }
   return 0;
 }
