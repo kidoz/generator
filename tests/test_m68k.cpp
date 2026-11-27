@@ -1982,6 +1982,46 @@ TEST_CASE("vdp reset clears the chip memories", "[vdp_port]")
   CHECK(vdp.cram_dirty()[0] != 0); /* the palette cache must recompute */
 }
 
+TEST_CASE("elapsed scanline clocks follow the dot clock through blanking",
+          "[vdp_port]")
+{
+  for (const bool h40 : {false, true}) {
+    CAPTURE(h40);
+    generator::Vdp vdp;
+    vdp.reset(false);
+    vdp.port_write(4, h40 ? 0x8C81 : 0x8C00);
+    for (unsigned clocks = 0; clocks < 3420; ++clocks) {
+      REQUIRE(vdp.line_mclk() == clocks);
+      vdp.advance_mclk(1);
+    }
+    CHECK(vdp.line_mclk() == 0);
+  }
+}
+
+TEST_CASE("horizontal interrupt countdown reloads on each blank line",
+          "[vdp_port]")
+{
+  constexpr unsigned line_clocks = 3420;
+  for (const bool pal : {false, true}) {
+    CAPTURE(pal);
+    generator::Vdp vdp;
+    vdp.reset(pal);
+    vdp.port_write(4, 0x8010); /* enable HINT */
+    vdp.advance_mclk(224 * line_clocks);
+    vdp.acknowledge_int(4);
+    vdp.advance_mclk(line_clocks);
+    vdp.port_write(4, 0x8A03); /* change the reload value during blanking */
+    const unsigned field_lines = pal ? 313 : 262;
+    CHECK(vdp.advance_mclk((field_lines - 226) * line_clocks) == 7);
+    CHECK(vdp.advance_mclk(line_clocks) == 7); /* active line 0 */
+    vdp.port_write(4, 0x8A00); /* takes effect on the next reload */
+    CHECK(vdp.advance_mclk(2 * line_clocks) == 7);
+    CHECK(vdp.advance_mclk(line_clocks) == 4); /* active line 3 */
+    vdp.acknowledge_int(4);
+    CHECK(vdp.advance_mclk(line_clocks) == 4);
+  }
+}
+
 TEST_CASE("vint stays asserted until the cpu acknowledges it", "[vdp_port]")
 {
   /* The VDP holds VINT for the whole of vertical blanking. Only the 68K's

@@ -37,7 +37,8 @@ constexpr uint32_t kLinesPal = 313;
  * blanking, past the point where the Z80 interrupt pulse is released, so
  * the visible raster keeps a uniform master/8 dot. */
 constexpr uint32_t kH40SlowFirst = 390;
-constexpr uint32_t kH40SlowCount = 30;
+constexpr uint32_t kSlowDotMclk = 10;
+constexpr uint32_t kFastDotMclk = 8;
 
 }  // namespace
 
@@ -301,8 +302,6 @@ void Vdp::write_register(int index, uint8_t value)
     return; /* registers 0x18-0x1F are read-as-zero writes dropped */
   }
   m_reg[index] = value;
-  if (index == 0x0F) { /* HINT counter reload value */
-  }
 }
 
 void Vdp::data_write(uint16_t data)
@@ -390,11 +389,7 @@ void Vdp::acknowledge_int(int level)
 
 void Vdp::service_line_events()
 {
-  /* Called when the line counter wraps. VINT raises at the start
-   * of the first vblank line if enabled and auto-clears at the top of the
-   * next field (the real VDP clears it at the end of vertical blanking);
-   * HINT decrements at the end of each display line and raises on
-   * underflow. Clear-on-status-read is handled in port_read. */
+  /* Latch VINT on entry to the first blank line. */
   if (m_line == visible_lines()) {
     m_vint_pending = true;
     m_vint_flag = true;
@@ -406,6 +401,10 @@ void Vdp::service_line_events()
     } else {
       m_hint_counter--;
     }
+  } else {
+    /* Reload on every blank line so a register 10 write during VBlank
+     * sets the countdown for the next field. */
+    m_hint_counter = m_reg[10];
   }
 }
 
@@ -507,19 +506,13 @@ void Vdp::run_dma_copy()
 /* Master clocks charged for the dot about to complete. */
 uint32_t Vdp::dot_mclk(uint32_t dot) const
 {
-  if (!h40()) {
-    return 10;
-  }
-  const bool slow = dot >= kH40SlowFirst && dot < kH40SlowFirst + kH40SlowCount;
-  return slow ? 10 : 8;
+  return h40() && dot < kH40SlowFirst ? kFastDotMclk : kSlowDotMclk;
 }
 
 uint64_t Vdp::line_mclk() const
 {
-  uint64_t clocks = m_mclk;
-  for (uint32_t dot = 0; dot < m_dot; dot++)
-    clocks += dot_mclk(dot);
-  return clocks;
+  const uint32_t fast_dots = h40() ? std::min(m_dot, kH40SlowFirst) : 0;
+  return fast_dots * kFastDotMclk + (m_dot - fast_dots) * kSlowDotMclk + m_mclk;
 }
 
 uint64_t Vdp::mclk_until_line_mclk(uint64_t target) const
