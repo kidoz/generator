@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "z80.hpp"
 
+#include <limits>
+
 namespace generator {
 
 namespace {
@@ -18,6 +20,7 @@ void Z80Chip::power_on_reset()
   m_mclk_acc = 0;
   m_tstates = 0;
   m_reset_asserted = true;
+  m_int_line = false;
 }
 
 void Z80Chip::reset_line(bool asserted)
@@ -25,13 +28,23 @@ void Z80Chip::reset_line(bool asserted)
   if (asserted && !m_reset_asserted) {
     m_core.reset();
     m_mclk_acc = 0;
+    m_int_line = false;
   }
   m_reset_asserted = asserted;
 }
 
-void Z80Chip::set_int(bool active)
+void Z80Chip::set_int_changed(bool active)
 {
+  m_int_line = active;
   m_core.set_int_line(active);
+}
+
+bool Z80Chip::valid_mclk_remainder(int64_t clocks)
+{
+  /* A step starts with at least one T-state available and returns an int.
+   * Repeated index prefixes can make a step longer than any single opcode. */
+  constexpr int64_t max_step = std::numeric_limits<int>::max();
+  return clocks >= (1 - max_step) * kMclkPerTstate && clocks < kMclkPerTstate;
 }
 
 void Z80Chip::advance_mclk(uint64_t ticks, bool bus_granted)

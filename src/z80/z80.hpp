@@ -40,7 +40,11 @@ public:
   }
 
   /* VDP INT line (asserted = interrupt requested, IM 1). */
-  void set_int(bool active);
+  void set_int(bool active)
+  {
+    if (active != m_int_line) [[unlikely]]
+      set_int_changed(active);
+  }
 
   /* Advance by master clocks; bus_granted freezes execution (BUSREQ). */
   void advance_mclk(uint64_t ticks, bool bus_granted);
@@ -56,6 +60,11 @@ public:
   }
 
   /* Savestate v3 payload (chunk Z80C). */
+  int64_t mclk_remainder() const
+  {
+    return m_mclk_acc;
+  }
+  static bool valid_mclk_remainder(int64_t clocks);
   z80f::Snapshot save() const
   {
     return m_core.save_snapshot();
@@ -63,14 +72,16 @@ public:
   void restore(const z80f::Snapshot &snapshot)
   {
     m_core.load_snapshot(snapshot);
+    m_int_line = snapshot.int_line;
   }
-  void restore_tstates(uint64_t t)
+  void restore_timing(uint64_t tstates, int64_t mclk_remainder)
   {
-    m_tstates = t;
-    m_mclk_acc = 0;
+    m_tstates = tstates;
+    m_mclk_acc = mclk_remainder;
   }
 
 private:
+  void set_int_changed(bool active);
   uint8_t read_memory(uint16_t address) override;
   void write_memory(uint16_t address, uint8_t value) override;
   uint8_t read_io(uint16_t) override
@@ -90,6 +101,7 @@ private:
   int64_t m_mclk_acc = 0; /* signed: instruction overshoot creates debt */
   uint64_t m_tstates = 0;
   bool m_reset_asserted = false;
+  bool m_int_line = false;
 };
 
 }  // namespace generator

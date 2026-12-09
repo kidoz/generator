@@ -137,6 +137,15 @@ public:
   };
   SavedState save() const;
   void restore(const SavedState &state);
+  static constexpr int kClocksBetweenRefreshStalls = 126;
+  uint8_t refresh_phase() const
+  {
+    return (uint8_t)m_refresh_acc;
+  }
+  void restore_refresh_phase(uint8_t clocks)
+  {
+    m_refresh_acc = clocks;
+  }
 
 private:
   static constexpr uint16_t SR_C = 1 << 0, SR_V = 1 << 1, SR_Z = 1 << 2,

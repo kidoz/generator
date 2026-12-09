@@ -964,6 +964,7 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
     w.u16(cpu.queue[1]);
     w.u32(cpu.prefetch_addr);
     w.u8(cpu.fault_kind);
+    w.u8(m_cpu.refresh_phase());
     cpu_chunk.data = w.take_payload();
   }
 
@@ -1021,6 +1022,7 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
     w.u8(snap.int_line ? 1 : 0);
     w.u8(snap.int_pulse_pending ? 1 : 0);
     w.u64(m_z80.t_states());
+    w.u64(std::bit_cast<uint64_t>(m_z80.mclk_remainder()));
     z80_chunk.data = w.take_payload();
   }
 
@@ -1434,13 +1436,16 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
       cpu.queue[1] = r.u16();
       cpu.prefetch_addr = r.u32();
       cpu.fault_kind = r.u8();
+      const uint8_t refresh_phase = r.has(1) ? r.u8() : 0;
       cpu_seen = r.ok();
-      if (cpu.queue_len > 2 ||
+      if (refresh_phase >= M68k::kClocksBetweenRefreshStalls ||
+          cpu.queue_len > 2 ||
           cpu.fault_kind > (uint8_t)M68k::Fault::Kind::Stopped) {
         return false;
       }
       if (apply && cpu_seen) {
         m_cpu.restore(cpu);
+        m_cpu.restore_refresh_phase(refresh_phase);
       }
     } else if (chunk.id == fourcc("W68K")) {
       const std::span<const uint8_t> data = r.bytes(m_ram.size());
@@ -1490,9 +1495,14 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
       snap.int_line = r.u8() != 0;
       snap.int_pulse_pending = r.u8() != 0;
       const uint64_t tstates = r.u64();
+      const int64_t remainder =
+          r.remaining() ? std::bit_cast<int64_t>(r.u64()) : 0;
+      if (!Z80Chip::valid_mclk_remainder(remainder)) {
+        return false;
+      }
       if (apply && r.ok()) {
         m_z80.restore(snap);
-        m_z80.restore_tstates(tstates);
+        m_z80.restore_timing(tstates, remainder);
       }
     } else if (chunk.id == fourcc("ZBNK")) {
       const uint32_t bank = r.u32();

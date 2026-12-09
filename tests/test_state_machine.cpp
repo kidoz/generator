@@ -202,6 +202,19 @@ TEST_CASE("invalid state payloads leave the running machine unchanged",
     /* Eight D/A register pairs, PC/USP/SSP, SR, and clock precede it. */
     find_chunk(fourcc("M68K")).data[64 + 12 + 2 + 8] = 3;
   }
+  SECTION("refresh phase past the next stall")
+  {
+    find_chunk(fourcc("M68K")).data.back() = M68k::kClocksBetweenRefreshStalls;
+  }
+  SECTION("invalid Z80 clock remainder")
+  {
+    auto &data = find_chunk(fourcc("Z80C")).data;
+    std::fill(data.end() - 8, data.end(), 0);
+    if (GENERATE(false, true))
+      data.back() = 0x80; /* Debt larger than a step can incur. */
+    else
+      *(data.end() - 8) = 15; /* A full T-state would have triggered a step. */
+  }
   SECTION("duplicate known state")
   {
     const char *tag = GENERATE("SYS0", "BORD", "M68K", "ROMI", "AUD0");
@@ -294,6 +307,38 @@ TEST_CASE("a loaded state re-serializes byte-for-byte and runs identically",
   }
 }
 
+TEST_CASE("CPU clocks follow the uninterrupted timeline after loading",
+          "[state_machine]")
+{
+  const char *path = "test_state_cpu_timing.gst";
+  auto rom = make_painter_rom(0x8000, 0x200);
+  put_be16(rom, 0x200, 0x60FE); /* BRA.S -2 */
+  auto running = make_machine();
+  REQUIRE(running.load_rom_mem(rom));
+  running.reset();
+  running.cpu_debug().step();
+  running.io_debug_write(0xA11200, 0x0100);
+  const int ticks = GENERATE(7, 15); /* Partial T-state or one NOP with debt. */
+  running.debug_advance_mclk(ticks);
+  REQUIRE(running.z80_debug().mclk_remainder() == (ticks == 7 ? 7 : -45));
+  REQUIRE(running.cpu_debug().refresh_phase() > 0);
+  REQUIRE(running.save_state(path));
+
+  auto resumed = make_machine();
+  REQUIRE(resumed.load_rom_mem(rom));
+  REQUIRE(resumed.load_state(path));
+  const int next_ticks = ticks == 7 ? 8 : 15;
+  running.debug_advance_mclk(next_ticks);
+  resumed.debug_advance_mclk(next_ticks);
+  CHECK(resumed.z80_debug().t_states() == running.z80_debug().t_states());
+  for (int i = 0; i < 32; ++i) {
+    running.cpu_debug().step();
+    resumed.cpu_debug().step();
+    REQUIRE(resumed.cpu_debug().clk() == running.cpu_debug().clk());
+  }
+  std::remove(path);
+}
+
 TEST_CASE("states without the v3 extension chunks still load",
           "[state_machine]")
 {
@@ -320,12 +365,22 @@ TEST_CASE("states without the v3 extension chunks still load",
       continue;
     }
     legacy.push_back(chunk);
+    /* Early CPU chunks ended at the fault kind and total T-states. */
+    if (chunk.id == fourcc("M68K"))
+      legacy.back().data.resize(96);
+    if (chunk.id == fourcc("Z80C"))
+      legacy.back().data.resize(61);
   }
   save_blob(legacy_path, StateV3::serialize(legacy));
 
   const unsigned int saved_frames = machine.frame_count();
   machine.run_frame();
+  machine.io_debug_write(0xA11200, 0x0100);
+  machine.debug_advance_mclk(15);
+  REQUIRE(machine.z80_debug().mclk_remainder() != 0);
   REQUIRE(machine.load_state(legacy_path).has_value());
+  CHECK(machine.cpu_debug().refresh_phase() == 0);
+  CHECK(machine.z80_debug().mclk_remainder() == 0);
   CHECK(machine.frame_count() == saved_frames);
   /* No VDP0 chunk: the chip was reset to re-sync the field timing. */
   CHECK(machine.vdp().line() == 0);

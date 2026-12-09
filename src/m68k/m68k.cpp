@@ -20,7 +20,6 @@ constexpr int kClkPerBusAccess = 4; /* one 68K bus cycle = 4 clocks */
  * them. Worth about 1.6% of the machine's throughput — small per
  * instruction, but boot-time handshakes between the two CPUs are decided
  * by exactly this much drift over a few hundred thousand instructions. */
-constexpr int kRefreshPeriodClk = 128;
 constexpr int kRefreshStallClk = 2;
 
 int decode_size(int bits /* op bits 7-6 */)
@@ -93,8 +92,8 @@ void M68k::advance_clk(int clocks)
   m_clock.advance_68k_clocks((uint64_t)clocks);
 
   m_refresh_acc += clocks;
-  while (m_refresh_acc >= kRefreshPeriodClk - kRefreshStallClk) {
-    m_refresh_acc -= kRefreshPeriodClk - kRefreshStallClk;
+  while (m_refresh_acc >= kClocksBetweenRefreshStalls) {
+    m_refresh_acc -= kClocksBetweenRefreshStalls;
     m_clk += kRefreshStallClk;
     m_clock.advance_68k_clocks((uint64_t)kRefreshStallClk);
   }
