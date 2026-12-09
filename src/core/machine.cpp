@@ -241,9 +241,13 @@ void Machine::attach_sega_cd(std::unique_ptr<SegaCd> sega_cd)
 
 void Machine::attach_x32(std::unique_ptr<X32> x32)
 {
+  m_x32_pending_mclk = 0;
   m_x32 = std::move(x32);
-  if (m_x32)
+  if (m_x32) {
     m_x32->set_pal(m_pal);
+    m_x32->set_sync_callback(
+        [](void *ctx) { static_cast<Machine *>(ctx)->flush_x32(); }, this);
+  }
   update_expansion_bus();
 }
 
@@ -365,6 +369,7 @@ void Machine::power_on()
   if (m_sega_cd) {
     m_sega_cd->power_on();
   }
+  m_x32_pending_mclk = 0;
   if (m_x32) {
     m_x32->power_on();
   }
@@ -449,6 +454,7 @@ void Machine::run_frame()
 
 void Machine::finish_frame_video()
 {
+  flush_x32();
   /* Publish the CRAM snapshot for uiplot's palette cache */
   uiplot_set_cram(m_vdp.cram(), m_vdp.cram_dirty());
 
@@ -527,6 +533,15 @@ void Machine::halt(const char *why)
 /* MasterClockSink                                                     */
 /* ------------------------------------------------------------------ */
 
+void Machine::flush_x32()
+{
+  if (m_x32 && m_x32_pending_mclk != 0) {
+    const uint64_t pending = m_x32_pending_mclk;
+    m_x32_pending_mclk = 0;
+    m_x32->advance_mclk(pending);
+  }
+}
+
 void Machine::advance_68k_clocks(uint64_t clocks)
 {
   advance_mclk(clocks * 7);
@@ -542,17 +557,32 @@ void Machine::advance_mclk(uint64_t ticks)
    * sample; holding the old output across those updates distorts the
    * waveform. Use each chip's phase, not the absolute machine clock. */
   while (ticks != 0) {
-    const uint64_t scaled_remaining = per_second - m_audio_acc;
-    const uint64_t to_sample =
-        (scaled_remaining + kSampleRate - 1) / kSampleRate;
-    const uint64_t chunk = std::min(
-        {ticks, to_sample, m_z80bus.ym().mclk_until_output(),
-         m_z80bus.psg().mclk_until_output(),
-         m_x32 ? m_vdp.mclk_until_line_mclk(X32Video::kHblankStartLineMclk +
-                                            X32Video::kBitmapLatchHblankMclk)
-               : std::numeric_limits<uint64_t>::max(),
-         m_x32 ? m_x32->mclk_until_pwm_update()
-               : std::numeric_limits<uint64_t>::max()});
+    uint64_t chunk = ticks;
+    if (m_audio_acc + chunk * kSampleRate >= per_second) [[unlikely]] {
+      const uint64_t scaled_remaining = per_second - m_audio_acc;
+      const uint64_t to_sample =
+          (scaled_remaining + kSampleRate - 1) / kSampleRate;
+      if (to_sample < chunk)
+        chunk = to_sample;
+    }
+    const uint64_t ym_rem = m_z80bus.ym().mclk_until_output();
+    if (ym_rem < chunk)
+      chunk = ym_rem;
+    const uint64_t psg_rem = m_z80bus.psg().mclk_until_output();
+    if (psg_rem < chunk)
+      chunk = psg_rem;
+    if (m_x32) {
+      const uint64_t latch_rem = m_vdp.mclk_until_line_mclk(
+          X32Video::kHblankStartLineMclk + X32Video::kBitmapLatchHblankMclk);
+      if (latch_rem < chunk)
+        chunk = latch_rem;
+      if (m_x32->pwm_update_within(m_x32_pending_mclk + chunk)) [[unlikely]] {
+        flush_x32();
+        const uint64_t pwm_rem = m_x32->mclk_until_pwm_update();
+        if (pwm_rem < chunk)
+          chunk = pwm_rem;
+      }
+    }
 
     /* Cross-chip gain stage. Each core normalises internally for its own
      * headroom (the FM channel sum is /3, the PSG sum >>3), and those
@@ -600,14 +630,23 @@ void Machine::advance_mclk(uint64_t ticks)
       m_sega_cd->advance_mclk(chunk);
     }
     if (m_x32) {
+      const bool vblank = m_vdp.in_vblank();
       const bool hblank = m_vdp.dot() >= m_vdp.visible_width();
-      const uint64_t line_mclk = m_vdp.line_mclk();
-      const uint64_t hblank_mclk =
-          hblank && line_mclk >= X32Video::kHblankStartLineMclk
-              ? line_mclk - X32Video::kHblankStartLineMclk
-              : 0;
-      m_x32->set_blanking(m_vdp.in_vblank(), hblank, hblank_mclk);
-      m_x32->advance_mclk(chunk);
+      uint64_t hblank_mclk = 0;
+      if (hblank) {
+        const uint64_t line_mclk = m_vdp.line_mclk();
+        if (line_mclk >= X32Video::kHblankStartLineMclk)
+          hblank_mclk = line_mclk - X32Video::kHblankStartLineMclk;
+      }
+      if (m_x32->blanking_needs_update(vblank, hblank, hblank_mclk)) {
+        flush_x32();
+        m_x32->set_blanking(vblank, hblank, hblank_mclk);
+      }
+      m_x32_pending_mclk += chunk;
+      if (!m_x32->can_defer() ||
+          m_x32->pwm_update_within(m_x32_pending_mclk)) {
+        flush_x32();
+      }
     }
 
     m_audio_acc += chunk * kSampleRate;
@@ -1199,6 +1238,7 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
         fourcc("SCD0"), serialize_segacd_state(save_segacd_state(*m_sega_cd))});
   }
   if (m_x32) {
+    flush_x32();
     chunks.push_back(StateChunk{fourcc("X320"),
                                 serialize_x32_state(save_x32_state(*m_x32))});
   }
@@ -1698,6 +1738,7 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
   if (m_sega_cd && !restore_segacd_state(*m_sega_cd, cd_state)) {
     return std::unexpected(StateError::Corrupt);
   }
+  m_x32_pending_mclk = 0;
   if (m_x32 && !restore_x32_state(*m_x32, x32_state))
     return std::unexpected(StateError::Corrupt);
   m_powered = true;
@@ -1900,8 +1941,10 @@ void Machine::set_video_mode(int pal, int autodetect)
   if (!m_autodetect) {
     m_pal = pal != 0;
     m_vdp.reset(m_pal);
-    if (m_x32)
+    if (m_x32) {
+      flush_x32();
       m_x32->set_pal(m_pal);
+    }
   }
 }
 

@@ -96,10 +96,16 @@ public:
     bool m_master;
     bool m_access_wait = false;
   };
+  using SyncCallback = void (*)(void *);
 
   X32(std::span<const uint8_t> cartridge, std::span<const uint8_t> master_boot,
       std::span<const uint8_t> slave_boot);
 
+  void set_sync_callback(SyncCallback cb, void *ctx)
+  {
+    m_sync_cb = cb;
+    m_sync_ctx = ctx;
+  }
   void power_on();
   void request_reset()
   {
@@ -111,6 +117,31 @@ public:
     m_video.set_pal(pal);
   }
   void set_blanking(bool vblank, bool hblank, uint64_t hblank_mclk = 0);
+  bool blanking_needs_update(bool vblank, bool hblank,
+                             uint64_t hblank_mclk) const
+  {
+    return vblank != m_last_vblank || hblank != m_last_hblank ||
+           (!hblank && m_hcount != m_hcount_pending) ||
+           (hblank && !m_video.bitmap_latched() &&
+            hblank_mclk >= X32Video::kBitmapLatchHblankMclk);
+  }
+  /* A pending flag must reach its SH-2 at the very next advance: the SH-2
+   * unmasks interrupts by writing 0x4000 itself, and the request is only
+   * re-issued here, so deferring across a masked flag would delay an
+   * interrupt that gets unmasked later. */
+  bool can_defer() const
+  {
+    return !m_video.fill_active() && !m_dreq_cpu_write &&
+           !(m_vint_pending[0] || m_vint_pending[1] || m_hint_pending[0] ||
+             m_hint_pending[1] || m_cmd_master || m_cmd_slave ||
+             m_pwm_pending[0] || m_pwm_pending[1] || m_vres_pending[0] ||
+             m_vres_pending[1]) &&
+           !m_master.dmac_active() && !m_slave.dmac_active();
+  }
+  bool pwm_update_within(uint64_t ticks) const
+  {
+    return m_pwm.update_within(ticks);
+  }
   uint64_t mclk_until_pwm_update() const
   {
     return m_pwm.mclk_until_update();
@@ -176,6 +207,11 @@ public:
   void restore_base_state(const BaseState &state);
 
 private:
+  void sync_from_host() const
+  {
+    if (m_sync_cb != nullptr)
+      m_sync_cb(m_sync_ctx);
+  }
   uint16_t cartridge_word(uint32_t address, uint32_t base = 0) const;
   uint16_t main_read(uint32_t addr);
   void main_write(uint32_t addr, uint16_t value, bool upper, bool lower);
@@ -188,6 +224,8 @@ private:
   bool shared_access_allowed(uint32_t addr, bool master) const;
   void acquire_shared_access(uint32_t addr, bool write, bool master);
   bool start_refresh();
+  template <bool SlaveFirst> void step_sh2_second_half();
+  void step_sh2_first_half();
   uint32_t access_wait_states(uint32_t addr, bool write) const;
   uint8_t fifo_read_byte();
   void fifo_reset();
@@ -240,6 +278,8 @@ private:
   bool m_scheduler_active = false;
   uint32_t m_bus_refresh_cycles = 0;
   uint8_t m_bus_refresh_owner = 2;
+  SyncCallback m_sync_cb = nullptr;
+  void *m_sync_ctx = nullptr;
 };
 
 }  // namespace generator

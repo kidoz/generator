@@ -56,6 +56,14 @@ public:
   {
     return (m_bitmap_mode & 3) == 0;
   }
+  bool fill_active() const
+  {
+    return m_fill_remaining != 0;
+  }
+  bool bitmap_latched() const
+  {
+    return m_bitmap_latched;
+  }
   void composite_line(uint32_t line, std::span<const uint8_t> md_pixels,
                       const uint16_t *md_cram,
                       std::span<uint32_t> output) const;

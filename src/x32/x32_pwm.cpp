@@ -16,6 +16,8 @@ void X32Pwm::power_on()
   m_cycle_remaining = 0;
   m_timer_counter = 0;
   m_timer_event = false;
+  m_audio_left = 0;
+  m_audio_right = 0;
 }
 
 uint32_t X32Pwm::period() const
@@ -39,6 +41,7 @@ void X32Pwm::update_enabled()
     m_timer_counter = 0;
     for (auto &channel : m_channels)
       channel.active = false;
+    update_audio_outputs();
     return;
   }
   if (m_cycle_remaining == 0) {
@@ -46,6 +49,7 @@ void X32Pwm::update_enabled()
     m_cycle_remaining = period();
     m_timer_counter = 0;
   }
+  update_audio_outputs();
 }
 
 uint64_t X32Pwm::mclk_until_update() const
@@ -61,10 +65,16 @@ void X32Pwm::advance_mclk(uint64_t ticks)
   if (!enabled())
     return;
   m_clock_accumulator += ticks * 3;
-  while (m_clock_accumulator >= 7) {
-    m_clock_accumulator -= 7;
-    if (--m_cycle_remaining != 0)
-      continue;
+  uint64_t steps = m_clock_accumulator / 7;
+  m_clock_accumulator %= 7;
+  if (steps == 0)
+    return;
+  if (m_cycle_remaining == 0 || steps < m_cycle_remaining) [[likely]] {
+    m_cycle_remaining -= steps;
+    return;
+  }
+  while (steps >= m_cycle_remaining) {
+    steps -= m_cycle_remaining;
     m_cycle_remaining = period();
     for (auto &channel : m_channels)
       pop(channel);
@@ -75,6 +85,8 @@ void X32Pwm::advance_mclk(uint64_t ticks)
       m_timer_counter--;
     }
   }
+  m_cycle_remaining -= steps;
+  update_audio_outputs();
 }
 
 uint16_t X32Pwm::read_register(uint32_t offset) const
@@ -185,27 +197,29 @@ int32_t X32Pwm::sample(const Channel &channel) const
   return (int32_t)std::clamp<int64_t>(scaled, -8192, 8192);
 }
 
-int32_t X32Pwm::audio_left() const
+void X32Pwm::update_audio_outputs()
 {
   switch (m_control & 3) {
   case 1:
-    return sample(m_channels[0]);
+    m_audio_left = sample(m_channels[0]);
+    break;
   case 2:
-    return sample(m_channels[1]);
+    m_audio_left = sample(m_channels[1]);
+    break;
   default:
-    return 0;
+    m_audio_left = 0;
+    break;
   }
-}
-
-int32_t X32Pwm::audio_right() const
-{
   switch ((m_control >> 2) & 3) {
   case 1:
-    return sample(m_channels[1]);
+    m_audio_right = sample(m_channels[1]);
+    break;
   case 2:
-    return sample(m_channels[0]);
+    m_audio_right = sample(m_channels[0]);
+    break;
   default:
-    return 0;
+    m_audio_right = 0;
+    break;
   }
 }
 

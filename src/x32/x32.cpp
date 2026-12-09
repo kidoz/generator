@@ -10,13 +10,17 @@ namespace {
 bool shared_bus_address(uint32_t addr)
 {
   addr &= 0xDFFFFFFF;
-  return (addr >= 0x2000000 && addr < 0x2400000) ||
-         (addr >= 0x6000000 && addr < 0x6040000) ||
-         (addr >= 0x4000 && addr <= 0x403F) ||
-         (addr >= 0x4100 && addr <= 0x410B) ||
-         (addr >= 0x4200 && addr <= 0x43FF) ||
-         (addr >= 0x4000000 && addr < 0x4040000) ||
-         (addr >= 0xA15100 && addr <= 0xA1513F);
+  return ((addr - 0x6000000u) < 0x40000u) | ((addr - 0x4000000u) < 0x40000u) |
+         ((addr - 0x2000000u) < 0x400000u) | ((addr - 0x4000u) < 0x40u) |
+         ((addr - 0x4100u) < 0x0Cu) | ((addr - 0x4200u) < 0x200u) |
+         ((addr - 0xA15100u) < 0x40u);
+}
+
+void advance_sh2_cycle(Sh2 &cpu, uint32_t &remaining)
+{
+  if (remaining == 0)
+    remaining = std::max(cpu.step(), 1u);
+  --remaining;
 }
 
 }  // namespace
@@ -270,6 +274,8 @@ void X32::main_write(uint32_t addr, uint16_t value, bool upper, bool lower)
       m_bus_requester = 2;
       m_bus_handoff_cycles = 0;
       m_sh2_half = 0;
+      m_master_cycles = 0;
+      m_slave_cycles = 0;
       m_bus_refresh_cycles = 0;
       m_bus_refresh_owner = 2;
       m_master.reset();
@@ -421,6 +427,15 @@ uint8_t X32::master_read8(uint32_t addr, bool master)
 void X32::master_write8(uint32_t addr, uint8_t value, bool master)
 {
   addr &= 0xDFFFFFFF;
+  if (addr >= 0x6000000 && addr < 0x6040000) {
+    m_sdram[addr - 0x6000000] = value;
+    return;
+  }
+  if (addr >= 0x04000000 && addr < 0x04040000) {
+    if (m_interrupt_common & 0x8000)
+      m_video.write_framebuffer(addr & 0x1FFFF, value);
+    return;
+  }
   const size_t interrupt_index = master ? 0 : 1;
   if (addr >= 0x00004000 && addr <= 0x00004005) {
     const uint32_t aligned = addr & ~1u;
@@ -466,10 +481,6 @@ void X32::master_write8(uint32_t addr, uint8_t value, bool master)
     }
     return;
   }
-  if (addr >= 0x6000000 && addr < 0x6040000) {
-    m_sdram[addr - 0x6000000] = value;
-    return;
-  }
   if (addr >= 0x00004020 && addr <= 0x0000402E) {
     uint16_t &word = m_communication[(addr - 0x00004020) / 2];
     if (addr & 1)
@@ -491,8 +502,6 @@ void X32::master_write8(uint32_t addr, uint8_t value, bool master)
     m_video.write_palette_byte(addr - 0x00004200, value);
     return;
   }
-  if (addr >= 0x04000000 && addr < 0x04040000 && (m_interrupt_common & 0x8000))
-    m_video.write_framebuffer(addr & 0x1FFFF, value);
 }
 
 void X32::master_write16(uint32_t addr, uint16_t value, bool master)
@@ -509,12 +518,19 @@ void X32::master_write16(uint32_t addr, uint16_t value, bool master)
 
 int X32::MainBus::read(uint32_t addr, bool, bool, uint16_t *out)
 {
+  if (!((addr >= 0x880000 && addr < 0xA00000) ||
+        (addr >= 0x200000 && addr < 0x400000) || addr == 0xA130EC ||
+        addr == 0xA130EE || addr == 0xA130F0 || addr == 0xA15100 ||
+        addr == 0xA15104 || (addr >= 0xA15108 && addr <= 0xA1510E)))
+    m_owner.sync_from_host();
   *out = m_owner.main_read(addr);
   return 0;
 }
 
 int X32::MainBus::write(uint32_t addr, uint16_t data, bool upper, bool lower)
 {
+  if (addr != 0xA130F0 && addr != 0xA15104)
+    m_owner.sync_from_host();
   if (addr == 0xA15100) {
     const uint16_t old = m_owner.main_read(addr);
     if (!upper)
@@ -529,24 +545,24 @@ int X32::MainBus::write(uint32_t addr, uint16_t data, bool upper, bool lower)
 uint32_t X32::access_wait_states(uint32_t addr, bool write) const
 {
   addr &= 0xDFFFFFFF;
-  uint32_t cycles = 0;
-  if (addr < 0x4000)
-    cycles = 1;
-  else if (addr >= 0x2000000 && addr < 0x2400000)
-    cycles = 6;
-  else if (addr >= 0x6000000 && addr < 0x6040000)
-    cycles = write ? 2 : 12;
-  else if (addr >= 0xA15100 && addr <= 0xA1513F)
-    cycles = 1;
-  else if (addr >= 0x4000 && addr <= 0x403F)
-    cycles = 1;
-  else if (addr >= 0x4100 && addr <= 0x410B)
-    cycles = 5;
-  else if (addr >= 0x4200 && addr <= 0x43FF)
-    cycles = 5;
-  else if (addr >= 0x4000000 && addr < 0x4040000)
-    cycles = write ? 1 : 5;
-  return cycles;
+  const uint32_t mb = addr >> 20;
+  if (mb == 0x60) [[likely]]
+    return (addr < 0x6040000) ? (write ? 2u : 12u) : 0u;
+  if (mb == 0x40)
+    return (addr < 0x4040000) ? (write ? 1u : 5u) : 0u;
+  if ((mb - 0x20u) < 4u)
+    return 6u;
+  if (mb == 0) {
+    if (addr < 0x4040)
+      return 1u;
+    if ((addr >= 0x4100 && addr <= 0x410B) ||
+        (addr >= 0x4200 && addr <= 0x43FF))
+      return 5u;
+    return 0u;
+  }
+  if (addr >= 0xA15100 && addr <= 0xA1513F)
+    return 1u;
+  return 0u;
 }
 
 uint8_t X32::self_refresh_owner() const
@@ -566,22 +582,29 @@ bool X32::self_refresh_blocks(uint32_t addr) const
 
 bool X32::sh2_access_allowed(uint32_t addr) const
 {
+  if (!m_dreq_rv && (m_interrupt_common & 0x8000)) [[likely]]
+    return true;
   addr &= 0xDFFFFFFF;
   if (addr >= 0x2000000 && addr < 0x2400000)
     return !m_dreq_rv;
-  const bool vdp = (addr >= 0x4100 && addr <= 0x410B) ||
-                   (addr >= 0x4200 && addr <= 0x43FF) ||
-                   (addr >= 0x4000000 && addr < 0x4040000);
+  const bool vdp = ((addr - 0x4100u) < 0x0Cu) | ((addr - 0x4200u) < 0x200u) |
+                   ((addr - 0x4000000u) < 0x40000u);
   return !vdp || (m_interrupt_common & 0x8000);
 }
 
 bool X32::shared_access_allowed(uint32_t addr, bool master) const
 {
+  const uint8_t requester = master ? 0 : 1;
+  const bool fast_ok =
+      (m_bus_lease_owner == requester) & (m_bus_refresh_cycles == 0) &
+      (m_bus_handoff_cycles != 1) & !m_master.self_refresh_active() &
+      !m_slave.self_refresh_active();
+  if (fast_ok) [[likely]]
+    return true;
   if (!shared_bus_address(addr))
     return true;
   if (m_bus_refresh_cycles != 0)
     return false;
-  const uint8_t requester = master ? 0 : 1;
   const uint8_t self_refresh = self_refresh_owner();
   if (self_refresh < 2 && requester != self_refresh)
     return false;
@@ -593,9 +616,9 @@ bool X32::shared_access_allowed(uint32_t addr, bool master) const
       m_bus_lease_cycles == 0 && m_bus_lease_owner == 2)
     return true;
   m_bus_requester = requester;
-  if (m_bus_handoff_cycles == 0 && m_bus_lease_cycles == 0 &&
-      m_bus_lease_owner == 2)
-    m_bus_handoff_cycles = 1;
+  const bool idle = (m_bus_handoff_cycles | m_bus_lease_cycles |
+                     static_cast<uint32_t>(m_bus_lease_owner ^ 2)) == 0;
+  m_bus_handoff_cycles = idle ? 1 : m_bus_handoff_cycles;
   return false;
 }
 
@@ -673,6 +696,25 @@ uint16_t X32::MasterBus::read16(uint32_t addr)
 {
   if (!prepare_access(addr, false))
     return 0;
+  const uint32_t masked = addr & 0xDFFFFFFF;
+  if (masked >= 0x6000000 && masked < 0x603FFFF) {
+    const uint32_t off = masked - 0x6000000;
+    return static_cast<uint16_t>((uint16_t)m_owner.m_sdram[off] << 8 |
+                                 m_owner.m_sdram[off + 1]);
+  }
+  if ((masked & 1) == 0) {
+    if (masked >= 0x00004020 && masked <= 0x0000402C)
+      return m_owner.m_communication[(masked - 0x00004020) >> 1];
+    if (masked == 0x00004000)
+      return static_cast<uint16_t>(
+          m_owner.m_interrupt_common |
+          ((m_owner.m_adapter_control & 1) ? 0x200 : 0) |
+          m_owner.m_interrupt_masks[m_master ? 0 : 1]);
+    if (masked >= 0x00004100 && masked <= 0x0000410A)
+      return (m_owner.m_interrupt_common & 0x8000)
+                 ? m_owner.m_video.read_register(masked - 0x00004100)
+                 : 0;
+  }
   return (uint16_t)m_owner.master_read8(addr, m_master) << 8 |
          m_owner.master_read8(addr + 1, m_master);
 }
@@ -681,6 +723,12 @@ uint32_t X32::MasterBus::read32(uint32_t addr)
 {
   if (!prepare_access(addr, false))
     return 0;
+  const uint32_t masked = addr & 0xDFFFFFFF;
+  if (masked >= 0x6000000 && masked < 0x603FFFD) {
+    const uint8_t *p = m_owner.m_sdram.data() + (masked - 0x6000000);
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 |
+           p[3];
+  }
   return (uint32_t)m_owner.master_read8(addr, m_master) << 24 |
          (uint32_t)m_owner.master_read8(addr + 1, m_master) << 16 |
          (uint32_t)m_owner.master_read8(addr + 2, m_master) << 8 |
@@ -698,6 +746,17 @@ void X32::MasterBus::write16(uint32_t addr, uint16_t value)
 {
   if (!prepare_access(addr, true))
     return;
+  const uint32_t masked = addr & 0xDFFFFFFF;
+  if (masked >= 0x6000000 && masked < 0x603FFFF) {
+    const uint32_t off = masked - 0x6000000;
+    m_owner.m_sdram[off] = static_cast<uint8_t>(value >> 8);
+    m_owner.m_sdram[off + 1] = static_cast<uint8_t>(value);
+    return;
+  }
+  if ((masked & 1) == 0 && masked >= 0x00004020 && masked <= 0x0000402C) {
+    m_owner.m_communication[(masked - 0x00004020) >> 1] = value;
+    return;
+  }
   m_owner.master_write16(addr, value, m_master);
 }
 
@@ -705,8 +764,84 @@ void X32::MasterBus::write32(uint32_t addr, uint32_t value)
 {
   if (!prepare_access(addr, true))
     return;
+  const uint32_t masked = addr & 0xDFFFFFFF;
+  if (masked >= 0x6000000 && masked < 0x603FFFD) {
+    uint8_t *p = m_owner.m_sdram.data() + (masked - 0x6000000);
+    p[0] = static_cast<uint8_t>(value >> 24);
+    p[1] = static_cast<uint8_t>(value >> 16);
+    p[2] = static_cast<uint8_t>(value >> 8);
+    p[3] = static_cast<uint8_t>(value);
+    return;
+  }
+  if (masked >= 0x04000000 && masked < 0x0403FFFD) {
+    if (m_owner.m_interrupt_common & 0x8000) {
+      const uint32_t off = masked - 0x04000000;
+      m_owner.m_video.write_framebuffer_word(
+          off, static_cast<uint16_t>(value >> 16));
+      m_owner.m_video.write_framebuffer_word(off + 2,
+                                             static_cast<uint16_t>(value));
+    }
+    return;
+  }
   m_owner.master_write16(addr, value >> 16, m_master);
   m_owner.master_write16(addr + 2, value, m_master);
+}
+
+inline void X32::step_sh2_first_half()
+{
+  const bool do_handoff = (m_bus_handoff_cycles == 1);
+  m_bus_lease_owner = do_handoff ? m_bus_requester : m_bus_lease_owner;
+  m_bus_requester = do_handoff ? 2 : m_bus_requester;
+  m_bus_handoff_cycles = do_handoff ? 2 : m_bus_handoff_cycles;
+}
+
+template <bool SlaveFirst> void X32::step_sh2_second_half()
+{
+  m_bus_handoff_cycles = m_bus_handoff_cycles == 2 ? 0 : m_bus_handoff_cycles;
+  uint8_t released_owner = 2;
+  bool released = false;
+  if (m_bus_refresh_cycles != 0) [[unlikely]] {
+    m_bus_refresh_cycles--;
+    if (m_bus_refresh_cycles == 0) {
+      m_bus_refresh_owner = 2;
+      released = true;
+    }
+  } else {
+    const uint32_t had_lease = m_bus_lease_cycles != 0 ? 1u : 0u;
+    m_bus_lease_cycles -= had_lease;
+    released = (had_lease != 0) & (m_bus_lease_cycles == 0);
+    if (released) {
+      released_owner = m_bus_lease_owner;
+      m_bus_lease_owner = 2;
+    }
+  }
+  if ((m_master.refresh_pending() | m_slave.refresh_pending()) &&
+      (m_bus_refresh_cycles | m_bus_lease_cycles | m_bus_handoff_cycles) == 0)
+      [[unlikely]] {
+    (void)start_refresh();
+  }
+  if (released && m_bus_refresh_cycles == 0) {
+    const uint8_t self_refresh = self_refresh_owner();
+    const bool blocked_req = (self_refresh < 2) & (m_bus_requester < 2) &
+                             (m_bus_requester != self_refresh);
+    const uint8_t req = blocked_req ? uint8_t{2} : m_bus_requester;
+    const bool start_handoff = (req < 2) & (req != released_owner);
+    m_bus_handoff_cycles = start_handoff ? uint8_t{1} : m_bus_handoff_cycles;
+    m_bus_requester = start_handoff ? req : uint8_t{2};
+  }
+  // Both CPUs receive this clock edge. Alternate who goes first when their
+  // bus requests coincide; the bus lease still advances only once per edge.
+  m_scheduler_active = true;
+  if constexpr (SlaveFirst) {
+    advance_sh2_cycle(m_slave, m_slave_cycles);
+    advance_sh2_cycle(m_master, m_master_cycles);
+  } else {
+    advance_sh2_cycle(m_master, m_master_cycles);
+    advance_sh2_cycle(m_slave, m_slave_cycles);
+  }
+  m_scheduler_active = false;
+  m_next_slave = !SlaveFirst;
+  m_sh2_half = 0;
 }
 
 void X32::advance_mclk(uint64_t ticks)
@@ -726,75 +861,91 @@ void X32::advance_mclk(uint64_t ticks)
     m_dreq_cpu_write = false;
     m_master.set_dreq(0, false);
   }
-  for (size_t index = 0; index < 2; index++) {
-    Sh2 &cpu = index == 0 ? m_master : m_slave;
-    if ((m_interrupt_masks[index] & 8) && m_vint_pending[index])
-      cpu.request_interrupt(0x46, 12);
-    if ((m_interrupt_masks[index] & 4) && m_hint_pending[index])
-      cpu.request_interrupt(0x44, 10);
-    const bool command = index == 0 ? m_cmd_master : m_cmd_slave;
-    if ((m_interrupt_masks[index] & 2) && command)
-      cpu.request_interrupt(0x42, 8);
-    if ((m_interrupt_masks[index] & 1) && m_pwm_pending[index])
-      cpu.request_interrupt(0x40, 6);
-    if (m_vres_pending[index])
-      cpu.request_interrupt(0x48, 14);
+  if (m_vint_pending[0] || m_vint_pending[1] || m_hint_pending[0] ||
+      m_hint_pending[1] || m_cmd_master || m_cmd_slave || m_pwm_pending[0] ||
+      m_pwm_pending[1] || m_vres_pending[0] || m_vres_pending[1]) {
+    for (size_t index = 0; index < 2; index++) {
+      Sh2 &cpu = index == 0 ? m_master : m_slave;
+      if ((m_interrupt_masks[index] & 8) && m_vint_pending[index])
+        cpu.request_interrupt(0x46, 12);
+      if ((m_interrupt_masks[index] & 4) && m_hint_pending[index])
+        cpu.request_interrupt(0x44, 10);
+      const bool command = index == 0 ? m_cmd_master : m_cmd_slave;
+      if ((m_interrupt_masks[index] & 2) && command)
+        cpu.request_interrupt(0x42, 8);
+      if ((m_interrupt_masks[index] & 1) && m_pwm_pending[index])
+        cpu.request_interrupt(0x40, 6);
+      if (m_vres_pending[index])
+        cpu.request_interrupt(0x48, 14);
+    }
   }
   if ((m_adapter_control & 0x83) != 0x83)
     return;
   m_clock_accumulator += ticks * 6;
-  while (m_clock_accumulator >= 7) {
-    m_clock_accumulator -= 7;
-    if (m_sh2_half == 0) {
-      if (m_bus_handoff_cycles == 1) {
-        m_bus_lease_owner = m_bus_requester;
-        m_bus_requester = 2;
-        m_bus_handoff_cycles = 2;
+  uint64_t half_ticks = m_clock_accumulator / 7;
+  m_clock_accumulator %= 7;
+  if (half_ticks == 0)
+    return;
+  if (m_sh2_half == 1) {
+    half_ticks--;
+    if (m_next_slave)
+      step_sh2_second_half<true>();
+    else
+      step_sh2_second_half<false>();
+  }
+  uint64_t full_cycles = half_ticks >> 1;
+  while (full_cycles != 0) {
+    if (m_master_cycles == 0 && !m_master.refresh_pending() &&
+        m_master.can_block_burst()) {
+      m_master_cycles = m_master.run_block_burst(
+          static_cast<uint32_t>(std::min<uint64_t>(full_cycles, 0xFFFFu)));
+    }
+    if (m_slave_cycles == 0 && !m_slave.refresh_pending() &&
+        m_slave.can_block_burst()) {
+      m_slave_cycles = m_slave.run_block_burst(
+          static_cast<uint32_t>(std::min<uint64_t>(full_cycles, 0xFFFFu)));
+    }
+    if (m_master_cycles != 0 && m_slave_cycles != 0 &&
+        m_bus_handoff_cycles == 0 &&
+        !(m_master.refresh_pending() | m_slave.refresh_pending())) {
+      const uint64_t skip = std::min<uint64_t>(
+          full_cycles, std::min(m_master_cycles, m_slave_cycles));
+      if (m_bus_refresh_cycles == 0 && m_bus_lease_cycles == 0) {
+        m_master_cycles -= static_cast<uint32_t>(skip);
+        m_slave_cycles -= static_cast<uint32_t>(skip);
+        m_next_slave ^= static_cast<bool>(skip & 1);
+        full_cycles -= skip;
+        continue;
       }
-      m_sh2_half = 1;
-      continue;
-    }
-    if (m_bus_handoff_cycles == 2)
-      m_bus_handoff_cycles = 0;
-    uint8_t released_owner = 2;
-    bool released = false;
-    if (m_bus_refresh_cycles != 0) {
-      m_bus_refresh_cycles--;
-      if (m_bus_refresh_cycles == 0) {
-        m_bus_refresh_owner = 2;
-        released = true;
+      if (m_bus_refresh_cycles == 0 && m_bus_lease_cycles > 1) {
+        const uint64_t k = std::min<uint64_t>(skip, m_bus_lease_cycles - 1);
+        m_bus_lease_cycles -= static_cast<uint32_t>(k);
+        m_master_cycles -= static_cast<uint32_t>(k);
+        m_slave_cycles -= static_cast<uint32_t>(k);
+        m_next_slave ^= static_cast<bool>(k & 1);
+        full_cycles -= k;
+        continue;
       }
-    } else if (m_bus_lease_cycles != 0) {
-      m_bus_lease_cycles--;
-      if (m_bus_lease_cycles == 0) {
-        released_owner = m_bus_lease_owner;
-        m_bus_lease_owner = 2;
-        released = true;
+      if (m_bus_refresh_cycles > 1) {
+        const uint64_t k = std::min<uint64_t>(skip, m_bus_refresh_cycles - 1);
+        m_bus_refresh_cycles -= static_cast<uint32_t>(k);
+        m_master_cycles -= static_cast<uint32_t>(k);
+        m_slave_cycles -= static_cast<uint32_t>(k);
+        m_next_slave ^= static_cast<bool>(k & 1);
+        full_cycles -= k;
+        continue;
       }
     }
-    if (m_bus_refresh_cycles == 0 && m_bus_lease_cycles == 0 &&
-        m_bus_handoff_cycles == 0)
-      (void)start_refresh();
-    if (released && m_bus_refresh_cycles == 0) {
-      const uint8_t self_refresh = self_refresh_owner();
-      if (self_refresh < 2 && m_bus_requester < 2 &&
-          m_bus_requester != self_refresh)
-        m_bus_requester = 2;
-      if (m_bus_requester < 2 && m_bus_requester != released_owner)
-        m_bus_handoff_cycles = 1;
-      else
-        m_bus_requester = 2;
-    }
-    Sh2 &cpu = m_next_slave ? m_slave : m_master;
-    uint32_t &cycles = m_next_slave ? m_slave_cycles : m_master_cycles;
-    if (cycles == 0) {
-      m_scheduler_active = true;
-      cycles = std::max(cpu.step(), 1u);
-      m_scheduler_active = false;
-    }
-    cycles--;
-    m_next_slave = !m_next_slave;
-    m_sh2_half = 0;
+    step_sh2_first_half();
+    if (m_next_slave)
+      step_sh2_second_half<true>();
+    else
+      step_sh2_second_half<false>();
+    full_cycles--;
+  }
+  if ((half_ticks & 1) != 0) {
+    step_sh2_first_half();
+    m_sh2_half = 1;
   }
 }
 

@@ -1295,6 +1295,33 @@ TEST_CASE("Machine chunks cannot skip or repeat the X32 bitmap latch", "[x32]")
 }
 
 
+TEST_CASE("X32 clocks each SH-2 three times per seven master ticks", "[x32]")
+{
+  std::vector<uint8_t> boot(0x200, 0);
+  put32(boot, 0, 0x100);
+  put32(boot, 4, 0x8000);
+  put16(boot, 0x100, 0xAFFE);  // BRA to self, NOP in the delay slot.
+  put16(boot, 0x102, 0x0009);
+  X32 device({}, boot, boot);
+  device.power_on();
+
+  const auto elapsed_cycles = [](const Sh2 &cpu, uint32_t remaining) {
+    // The free-running timer counts every eight SH-2 clocks. step() charges
+    // the whole instruction up front, including cycles still to be scheduled.
+    const auto timer = cpu.save().frt;
+    return 8u * timer.frc + timer.clock_accumulator - remaining;
+  };
+  for (int run = 0; run < 2; ++run) {
+    write_main(device, 0xA15100, 0x81);  // Assert reset, then release both CPUs.
+    write_main(device, 0xA15100, 0x83);
+    device.advance_mclk(2);
+    device.advance_mclk(69'998);
+    const auto base = device.base_state();
+    CHECK(elapsed_cycles(device.master(), base.master_cycles) == 30'000);
+    CHECK(elapsed_cycles(device.slave(), base.slave_cycles) == 30'000);
+  }
+}
+
 TEST_CASE("X32 scheduler credits interrupt entry cycles", "[x32]")
 {
   std::vector<uint8_t> cartridge;
@@ -1605,8 +1632,11 @@ TEST_CASE("X32 shared memory leases delay the peer and restore continuation",
         advance_until(restored, [&] { return restored.slave().r(5) == 5; }));
     device.advance_mclk(3);
     restored.advance_mclk(3);
-    CHECK(device.master().pc() == master_pc + 2);
-    CHECK(restored.master().pc() == master_pc + 2);
+    // The master can execute the NOP in its fetched longword while the slave
+    // owns the bus. Fetching the next longword must wait.
+    CHECK(bus_owner(device) == 1);
+    CHECK(device.master().pc() == master_pc + 4);
+    CHECK(restored.master().pc() == master_pc + 4);
     CHECK(serialize_x32_state(save_x32_state(device)) ==
           serialize_x32_state(save_x32_state(restored)));
   }
@@ -2012,6 +2042,10 @@ TEST_CASE("X32 BREQ BACK handoff exposes half-clock grant phases", "[x32]")
   device->slave().set_sr(0);
   CHECK(device->master_bus().read32(0x06000000) == 0);
   CHECK_FALSE(device->slave_bus().can_access(0x06000000, false));
+  const uint32_t lease = bus_lease_cycles(*device);
+  REQUIRE(lease > 3);
+  device->advance_mclk(7);
+  CHECK(bus_lease_cycles(*device) == lease - 3);
   REQUIRE(advance_until(*device, [&] { return bus_handoff(*device) == 1; }));
   CHECK(bus_lease_cycles(*device) == 0);
   CHECK(bus_owner(*device) == 2);

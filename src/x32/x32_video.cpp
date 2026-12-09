@@ -249,49 +249,67 @@ void X32Video::composite_line(uint32_t line, std::span<const uint8_t> md_pixels,
   const size_t count = std::min({md_pixels.size(), output.size(), kWidth});
   if (count == 0)
     return;
-  for (size_t x = 0; x < count; x++)
-    output[x] = md_rgba(md_cram[md_pixels[x] & 0x3F]);
-  if (blank() || line >= 256)
+  std::array<uint32_t, 64> md_lut;
+  for (size_t i = 0; i < 64; i++)
+    md_lut[i] = md_rgba(md_cram[i]);
+  if (blank() || line >= 256) {
+    for (size_t x = 0; x < count; x++)
+      output[x] = md_lut[md_pixels[x] & 0x3F];
     return;
+  }
 
-  std::array<Pixel, kWidth> pixels{};
   const uint32_t base = (uint32_t)framebuffer_word(m_display_buffer, line * 2)
                         << 1;
   const uint32_t mode = m_bitmap_mode & 3;
+  const bool md_priority = (m_bitmap_mode & 0x2000) == 0;
+  const uint8_t *md = md_pixels.data();
+  uint32_t *out = output.data();
+
+  if (mode == 1) {
+    const auto &fb = m_framebuffers[m_display_buffer];
+    const uint32_t start = base + (m_shift & 1);
+    for (size_t x = 0; x < count; x++) {
+      const uint8_t md_px = md[x];
+      const uint8_t index = fb[(start + x) & (kFramebufferSize - 1)];
+      const uint16_t color = palette_word((uint32_t)index * 2);
+      const bool through = (color & 0x8000) != 0;
+      const bool md_visible = md_px != 0 && (md_priority != through);
+      out[x] = md_visible ? md_lut[md_px & 0x3F] : rgba15(color);
+    }
+    return;
+  }
   if (mode == 2) {
-    for (size_t x = 0; x < kWidth; x++)
-      pixels[x] = {framebuffer_word(m_display_buffer, base + x * 2), true};
-  } else if (mode == 1) {
-    const size_t shift = m_shift & 1;
-    for (size_t x = 0; x < kWidth; x++) {
-      const uint32_t offset = (base + x + shift) & (kFramebufferSize - 1);
-      const uint8_t index = m_framebuffers[m_display_buffer][offset];
-      pixels[x] = {palette_word((uint32_t)index * 2), true};
+    for (size_t x = 0; x < count; x++) {
+      const uint8_t md_px = md[x];
+      const uint16_t color = framebuffer_word(m_display_buffer, base + x * 2);
+      const bool through = (color & 0x8000) != 0;
+      const bool md_visible = md_px != 0 && (md_priority != through);
+      out[x] = md_visible ? md_lut[md_px & 0x3F] : rgba15(color);
     }
-  } else {
-    size_t produced = 0;
-    uint32_t offset = base;
-    for (size_t runs = 0; runs < kFramebufferSize / 2 && produced < kWidth;
-         runs++) {
-      const uint16_t run = framebuffer_word(m_display_buffer, offset);
-      const size_t length = run >> 8;
-      if (length == 0)
-        break;
-      const Pixel pixel{palette_word((run & 0xFF) * 2), true};
-      const size_t end = std::min(produced + length, kWidth);
-      std::fill(pixels.begin() + produced, pixels.begin() + end, pixel);
-      produced = end;
-      offset += 2;
-    }
+    return;
   }
 
-  const bool md_priority = (m_bitmap_mode & 0x2000) == 0;
-  for (size_t x = 0; x < count; x++) {
-    const Pixel x32 = pixels[x];
-    const bool through = (x32.color & 0x8000) != 0;
-    const bool md_visible = md_pixels[x] != 0 && (md_priority != through);
-    if (!md_visible && x32.opaque)
-      output[x] = rgba15(x32.color);
+  for (size_t x = 0; x < count; x++)
+    out[x] = md_lut[md[x] & 0x3F];
+  size_t produced = 0;
+  uint32_t offset = base;
+  for (size_t runs = 0; runs < kFramebufferSize / 2 && produced < count;
+       runs++) {
+    const uint16_t run = framebuffer_word(m_display_buffer, offset);
+    const size_t length = run >> 8;
+    if (length == 0)
+      break;
+    const uint16_t color = palette_word((run & 0xFF) * 2);
+    const bool through = (color & 0x8000) != 0;
+    const uint32_t x32_rgba = rgba15(color);
+    const size_t end = std::min(produced + length, count);
+    for (size_t x = produced; x < end; x++) {
+      const bool md_visible = md[x] != 0 && (md_priority != through);
+      if (!md_visible)
+        out[x] = x32_rgba;
+    }
+    produced = end;
+    offset += 2;
   }
 }
 

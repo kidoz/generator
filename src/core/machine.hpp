@@ -131,6 +131,7 @@ public:
   }
   X32 *x32_debug()
   {
+    flush_x32();
     return m_x32.get();
   }
   const t_cartinfo *rom_info() const;
@@ -192,6 +193,7 @@ public:
   void debug_advance_mclk(uint64_t ticks)
   {
     advance_mclk(ticks);
+    flush_x32();
   }
 
   // --- Backends ---
@@ -222,6 +224,7 @@ private:
   // MasterClockSink
   void advance_68k_clocks(uint64_t clocks) override;
   void advance_mclk(uint64_t ticks);
+  void flush_x32();
 
   void parse_rom_header();
   void update_expansion_bus();
@@ -332,6 +335,7 @@ private:
   bool m_powered = false;
   bool m_halted = false;
   uint64_t m_mclk_total = 0;
+  uint64_t m_x32_pending_mclk = 0;
   unsigned int m_frames = 0;
   std::vector<uint8_t> m_blank_line;
   std::array<uint32_t, 320> m_x32_line{};

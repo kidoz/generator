@@ -28,6 +28,11 @@ public:
 
   void power_on();
   void advance_mclk(uint64_t ticks);
+  bool update_within(uint64_t ticks) const
+  {
+    return m_cycle_remaining != 0 &&
+           m_clock_accumulator + ticks * 3 >= m_cycle_remaining * 7;
+  }
   uint64_t mclk_until_update() const;
 
   uint16_t read_register(uint32_t offset) const;
@@ -35,8 +40,14 @@ public:
   uint8_t read_register_byte(uint32_t offset) const;
   void write_register_byte(uint32_t offset, uint8_t value, bool md_side);
 
-  int32_t audio_left() const;
-  int32_t audio_right() const;
+  int32_t audio_left() const
+  {
+    return m_audio_left;
+  }
+  int32_t audio_right() const
+  {
+    return m_audio_right;
+  }
   bool dreq() const;
   bool take_timer_event();
   SavedState save() const
@@ -70,6 +81,7 @@ public:
     m_cycle_remaining = state.cycle_remaining;
     m_timer_counter = state.timer_counter;
     m_timer_event = state.timer_event;
+    update_audio_outputs();
   }
   static bool valid_saved_state(const SavedState &state)
   {
@@ -89,6 +101,7 @@ private:
   uint32_t period() const;
   bool enabled() const;
   void update_enabled();
+  void update_audio_outputs();
   void push(size_t channel, uint16_t value);
   void pop(Channel &channel);
   int32_t sample(const Channel &channel) const;
@@ -101,6 +114,8 @@ private:
   uint64_t m_cycle_remaining = 0;
   uint8_t m_timer_counter = 0;
   bool m_timer_event = false;
+  int32_t m_audio_left = 0;
+  int32_t m_audio_right = 0;
 };
 
 }  // namespace generator
