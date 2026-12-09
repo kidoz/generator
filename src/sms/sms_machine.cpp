@@ -376,8 +376,10 @@ void MasterSystemMachine::set_input(int player, unsigned int up,
       buttons |= 1 << 5;
     m_pads.buttons[(size_t)player].store(buttons, std::memory_order_relaxed);
   }
-  m_pause.store(start != 0, std::memory_order_relaxed);
-  m_cpu.set_nmi_line(m_pause.load(std::memory_order_relaxed));
+  if (player == 0) {
+    m_pause.store(start != 0, std::memory_order_relaxed);
+    m_cpu.set_nmi_line(m_pause.load(std::memory_order_relaxed));
+  }
 }
 
 void MasterSystemMachine::set_video_mode(int pal, int autodetect)

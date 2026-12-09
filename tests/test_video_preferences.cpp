@@ -4,6 +4,8 @@
 
 #include "preferences_dialog.hpp"
 #include "firmware_preferences.hpp"
+#include "gamepad_preferences.hpp"
+#include "input_preferences.hpp"
 #include "emulator_view.hpp"
 #include "emulator_thread.hpp"
 #include "generator_app.hpp"
@@ -15,6 +17,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+
+#include <gdk/gdkkeysyms.h>
 
 #include <chrono>
 #include <cstring>
@@ -501,4 +505,268 @@ TEST_CASE("firmware preferences validate BIOS paths and restore the region",
   g_signal_emit_by_name(master, "apply");
   CHECK_FALSE(FirmwareSettings::load().media_options().x32_firmware);
   CHECK(FirmwareSettings::load().sega_cd_bios == bios.string());
+}
+
+namespace {
+
+struct InputSettingsScope {
+  generator::gtkui::InputSettings keys =
+      generator::gtkui::InputSettings::load();
+  generator::gtkui::GamepadSettings pads =
+      generator::gtkui::GamepadSettings::load();
+  InputSettingsScope()
+  {
+    generator::gtkui::InputSettings::defaults().save();
+    generator::gtkui::GamepadSettings::defaults().save();
+  }
+  ~InputSettingsScope()
+  {
+    keys.save();
+    pads.save();
+  }
+};
+
+GtkWidget *input_page(Gtk::Window &parent)
+{
+  return find_in_windows(parent, [](auto *widget) {
+    return ADW_IS_PREFERENCES_PAGE(widget) &&
+           std::strcmp(
+               adw_preferences_page_get_title(ADW_PREFERENCES_PAGE(widget)),
+               "Input") == 0;
+  });
+}
+
+GtkWidget *preferences_group(Gtk::Window &parent, const char *title)
+{
+  return find_in_windows(parent, [title](auto *widget) {
+    return ADW_IS_PREFERENCES_GROUP(widget) &&
+           std::strcmp(
+               adw_preferences_group_get_title(ADW_PREFERENCES_GROUP(widget)),
+               title) == 0;
+  });
+}
+
+GtkWidget *button_in(GtkWidget *root, const char *label)
+{
+  return find(root, [label](auto *widget) {
+    const char *text = GTK_IS_BUTTON(widget)
+                           ? gtk_button_get_label(GTK_BUTTON(widget))
+                           : nullptr;
+    return text && std::strcmp(text, label) == 0;
+  });
+}
+
+GtkWidget *action_row_in(GtkWidget *root, const char *title)
+{
+  return find(root, [title](auto *widget) {
+    return ADW_IS_ACTION_ROW(widget) &&
+           std::strcmp(
+               adw_preferences_row_get_title(ADW_PREFERENCES_ROW(widget)),
+               title) == 0;
+  });
+}
+
+/* Deliver a key press through the page's capture-phase controller, as
+ * the focused key button would in a real session. */
+bool press_key(GtkWidget *page, guint keyval)
+{
+  GListModel *controllers = gtk_widget_observe_controllers(page);
+  bool handled = false;
+  for (guint i = 0; i < g_list_model_get_n_items(controllers) && !handled;
+       ++i) {
+    auto *controller = g_list_model_get_item(controllers, i);
+    if (GTK_IS_EVENT_CONTROLLER_KEY(controller)) {
+      gboolean result = FALSE;
+      g_signal_emit_by_name(controller, "key-pressed", keyval, 0,
+                            (GdkModifierType)0, &result);
+      handled = result;
+    }
+    g_object_unref(controller);
+  }
+  g_object_unref(controllers);
+  return handled;
+}
+
+}  // namespace
+
+TEST_CASE("input preferences capture keys, reject conflicts and reset",
+          "[input][gtk]")
+{
+  using namespace std::chrono_literals;
+  using namespace generator::gtkui;
+  if (!init_gtk())
+    SKIP("GTK display unavailable");
+  InputSettingsScope settings;
+  Gtk::Window parent;
+  parent.set_default_size(900, 850);
+  parent.present();
+  int input_changes = 0;
+  PreferencesDialog preferences(
+      parent, [] {}, [](int) {}, [] {},
+      PreferencesDialog::InputCallbacks{
+          .changed = [&] { ++input_changes; },
+          .current_system = [] { return generator::SystemKind::MasterSystem; },
+      });
+  preferences.present();
+  spin_for(100ms);
+
+  auto *page = input_page(parent);
+  REQUIRE(page != nullptr);
+  REQUIRE(adw_combo_row_get_selected(row(parent, "Settings for")) == 0);
+  auto *up = button_in(preferences_group(parent, "Directions"), "Up");
+  REQUIRE(up != nullptr);
+
+  g_signal_emit_by_name(up, "clicked");
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "Press a key…");
+  CHECK(press_key(page, GDK_KEY_q));
+  CHECK(InputSettings::load().keys[0][PAD_UP] == GDK_KEY_q);
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "Q");
+  CHECK(input_changes == 1);
+
+  // A key already assigned to another slot is refused and explained.
+  g_signal_emit_by_name(up, "clicked");
+  CHECK(press_key(page, GDK_KEY_Down));
+  CHECK(InputSettings::load().keys[0][PAD_UP] == GDK_KEY_q);
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "Q");
+  CHECK(input_changes == 1);
+  CHECK(find_in_windows(parent, [](auto *widget) {
+          return GTK_IS_LABEL(widget) &&
+                 gtk_widget_has_css_class(widget, "error") &&
+                 std::strstr(gtk_label_get_text(GTK_LABEL(widget)),
+                             "already used by Player 1 Down");
+        }) != nullptr);
+
+  // Escape abandons the capture and keeps the previous binding.
+  g_signal_emit_by_name(up, "clicked");
+  CHECK(press_key(page, GDK_KEY_Escape));
+  CHECK(InputSettings::load().keys[0][PAD_UP] == GDK_KEY_q);
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "Q");
+
+  auto *reset = button(parent, "Reset these bindings");
+  REQUIRE(reset != nullptr);
+  g_signal_emit_by_name(reset, "clicked");
+  CHECK(InputSettings::load() == InputSettings::defaults());
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "Up");
+  CHECK(input_changes == 2);
+
+  auto *buttons = preferences_group(parent, "Buttons");
+  REQUIRE(action_row_in(buttons, "Button 1") != nullptr);
+  REQUIRE(action_row_in(buttons, "Button 2") != nullptr);
+  REQUIRE(action_row_in(buttons, "Pause") != nullptr);
+  CHECK(action_row_in(buttons, "C") == nullptr);
+  adw_combo_row_set_selected(row(parent, "Configure"), 2);
+  buttons = preferences_group(parent, "Buttons");
+  REQUIRE(action_row_in(buttons, "Button 1") != nullptr);
+  CHECK(action_row_in(buttons, "Pause") == nullptr);
+}
+
+TEST_CASE(
+    "gamepad preferences capture per player and reset the selected device",
+    "[input][gtk]")
+{
+  using namespace std::chrono_literals;
+  using namespace generator::gtkui;
+  if (!init_gtk())
+    SKIP("GTK display unavailable");
+  InputSettingsScope settings;
+  Gtk::Window parent;
+  parent.set_default_size(900, 850);
+  parent.present();
+  std::function<void(SDL_GamepadButton)> pending_capture;
+  int input_changes = 0;
+  int gamepad_cancels = 0;
+  int capture_player = -1;
+  PreferencesDialog preferences(
+      parent, [] {}, [](int) {}, [] {},
+      PreferencesDialog::InputCallbacks{
+          .changed = [&] { ++input_changes; },
+          .gamepad_name = [](int) { return std::string("Test Gamepad"); },
+          .begin_gamepad_capture =
+              [&](int player, std::function<void(SDL_GamepadButton)> callback) {
+                capture_player = player;
+                pending_capture = std::move(callback);
+              },
+          .cancel_gamepad_capture =
+              [&] {
+                ++gamepad_cancels;
+                pending_capture = nullptr;
+              },
+      });
+  preferences.present();
+  spin_for(100ms);
+
+  auto *page = input_page(parent);
+  REQUIRE(page != nullptr);
+  adw_combo_row_set_selected(row(parent, "Configure"), 1);
+  auto *player1 = preferences_group(parent, "Directions");
+  REQUIRE(player1 != nullptr);
+  auto *up = button_in(player1, "D-pad Up");
+  REQUIRE(up != nullptr);
+
+  g_signal_emit_by_name(up, "clicked");
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "Press a button…");
+  REQUIRE(pending_capture);
+  CHECK(capture_player == 0);
+  pending_capture(SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(GamepadSettings::load().buttons[0][PAD_UP] == SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "North (Y)");
+  CHECK(input_changes == 1);
+
+  // Buttons already used by another slot of the same player are refused.
+  g_signal_emit_by_name(up, "clicked");
+  REQUIRE(pending_capture);
+  pending_capture(SDL_GAMEPAD_BUTTON_SOUTH);
+  CHECK(GamepadSettings::load().buttons[0][PAD_UP] == SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "North (Y)");
+  CHECK(input_changes == 1);
+  CHECK(find_in_windows(parent, [](auto *widget) {
+          return GTK_IS_LABEL(widget) &&
+                 gtk_widget_has_css_class(widget, "error") &&
+                 std::strstr(gtk_label_get_text(GTK_LABEL(widget)),
+                             "already used by Player 1 A");
+        }) != nullptr);
+
+  // The other player's gamepad is a separate device, so it may reuse a
+  // button that Player 1 already maps. Free South on Player 2 first.
+  adw_combo_row_set_selected(row(parent, "Configure"), 3);
+  auto *player2_buttons = preferences_group(parent, "Buttons");
+  REQUIRE(player2_buttons != nullptr);
+  auto *a2 = button_in(player2_buttons, "South (A)");
+  REQUIRE(a2 != nullptr);
+  g_signal_emit_by_name(a2, "clicked");
+  REQUIRE(pending_capture);
+  CHECK(capture_player == 1);
+  pending_capture(SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(GamepadSettings::load().buttons[1][PAD_A] == SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(input_changes == 2);
+
+  auto *up2 = button_in(preferences_group(parent, "Directions"), "D-pad Up");
+  REQUIRE(up2 != nullptr);
+  g_signal_emit_by_name(up2, "clicked");
+  REQUIRE(pending_capture);
+  pending_capture(SDL_GAMEPAD_BUTTON_SOUTH);
+  CHECK(GamepadSettings::load().buttons[1][PAD_UP] == SDL_GAMEPAD_BUTTON_SOUTH);
+  CHECK(input_changes == 3);
+
+  // Escape abandons a pending gamepad capture.
+  adw_combo_row_set_selected(row(parent, "Configure"), 1);
+  up = button_in(preferences_group(parent, "Directions"), "North (Y)");
+  REQUIRE(up != nullptr);
+  g_signal_emit_by_name(up, "clicked");
+  CHECK(press_key(page, GDK_KEY_Escape));
+  CHECK(GamepadSettings::load().buttons[0][PAD_UP] == SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(gamepad_cancels == 1);
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "North (Y)");
+
+  auto *reset = button(parent, "Reset these bindings");
+  REQUIRE(reset != nullptr);
+  g_signal_emit_by_name(reset, "clicked");
+  const auto gamepad_defaults = GamepadSettings::defaults();
+  const auto reset_settings = GamepadSettings::load();
+  CHECK(reset_settings.buttons[0] == gamepad_defaults.buttons[0]);
+  CHECK(reset_settings.buttons[1][PAD_A] == SDL_GAMEPAD_BUTTON_NORTH);
+  CHECK(reset_settings.buttons[1][PAD_UP] == SDL_GAMEPAD_BUTTON_SOUTH);
+  CHECK(InputSettings::load() == InputSettings::defaults());
+  CHECK(std::string(gtk_button_get_label(GTK_BUTTON(up))) == "D-pad Up");
+  CHECK(input_changes == 4);
 }

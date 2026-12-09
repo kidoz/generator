@@ -2,10 +2,11 @@
 
 #include <atomic>
 #include <iostream>
-#include <string>
+#include <utility>
 
+#include "gamepad_preferences.hpp"
+#include "input_preferences.hpp"
 #include "ui_bridge.hpp"
-#include "gtkopts.h"
 
 #include "emulator_core.hpp"
 #include "generator.h"
@@ -16,61 +17,47 @@
  * exposing its controller ports, so the backend holds what is currently
  * pressed and republishes both pads whenever anything changes. All twelve
  * pad lines are tracked; the core answers to the directions, A/B/C and
- * start today and grows into x/y/z/mode through its six-button handshake. */
+ * start today and grows into x/y/z/mode through its six-button handshake.
+ * Keyboard and gamepad each keep their own state: a key release must not
+ * clear a button that is still held on the pad, so publishing combines
+ * the two sources. */
 namespace {
 
 struct PadState {
   std::atomic<unsigned int> b[PAD_BUTTON_COUNT];
 };
 
-PadState g_pads[2];
+PadState g_keyboard_pads[PAD_PLAYER_COUNT];
+PadState g_gamepad_pads[PAD_PLAYER_COUNT];
 std::atomic<bool> g_netplay_drive{false};
+
+unsigned int pressed(const PadState &pad, int button)
+{
+  return pad.b[button].load(std::memory_order_relaxed);
+}
 
 void publish_pads()
 {
   if (!g_emulator_core || g_netplay_drive.load(std::memory_order_relaxed))
     return;
 
-  for (int player = 0; player < 2; player++) {
-    const PadState &pad = g_pads[player];
-    g_emulator_core->set_input(player, pad.b[PAD_UP], pad.b[PAD_DOWN],
-                               pad.b[PAD_LEFT], pad.b[PAD_RIGHT],
-                               pad.b[PAD_START], pad.b[PAD_A], pad.b[PAD_B],
-                               pad.b[PAD_C], pad.b[PAD_X], pad.b[PAD_Y],
-                               pad.b[PAD_Z], pad.b[PAD_MODE]);
+  for (int player = 0; player < PAD_PLAYER_COUNT; player++) {
+    const PadState &keys = g_keyboard_pads[player];
+    const PadState &pad = g_gamepad_pads[player];
+    g_emulator_core->set_input(
+        player, pressed(keys, PAD_UP) | pressed(pad, PAD_UP),
+        pressed(keys, PAD_DOWN) | pressed(pad, PAD_DOWN),
+        pressed(keys, PAD_LEFT) | pressed(pad, PAD_LEFT),
+        pressed(keys, PAD_RIGHT) | pressed(pad, PAD_RIGHT),
+        pressed(keys, PAD_START) | pressed(pad, PAD_START),
+        pressed(keys, PAD_A) | pressed(pad, PAD_A),
+        pressed(keys, PAD_B) | pressed(pad, PAD_B),
+        pressed(keys, PAD_C) | pressed(pad, PAD_C),
+        pressed(keys, PAD_X) | pressed(pad, PAD_X),
+        pressed(keys, PAD_Y) | pressed(pad, PAD_Y),
+        pressed(keys, PAD_Z) | pressed(pad, PAD_Z),
+        pressed(keys, PAD_MODE) | pressed(pad, PAD_MODE));
   }
-}
-
-/* Keyboard fallbacks for a slot the gtkopts table has no usable keysym
- * for. Player 1: arrows + z/x/c (A/B/C) + a/s/d (X/Y/Z) + Return + Tab.
- * Player 2 mirrors the documented gtkopts defaults on the keypad cluster,
- * which keeps the two maps disjoint and leaves Space free for pause. */
-constexpr guint kFallbackKeys[2][PAD_BUTTON_COUNT] = {
-    {GDK_KEY_Up, GDK_KEY_Down, GDK_KEY_Left, GDK_KEY_Right, GDK_KEY_z,
-     GDK_KEY_x, GDK_KEY_c, GDK_KEY_Return, GDK_KEY_a, GDK_KEY_s, GDK_KEY_d,
-     GDK_KEY_Tab},
-    {GDK_KEY_KP_8, GDK_KEY_KP_5, GDK_KEY_KP_4, GDK_KEY_KP_6, GDK_KEY_KP_Divide,
-     GDK_KEY_KP_Multiply, GDK_KEY_KP_Subtract, GDK_KEY_KP_Enter, GDK_KEY_u,
-     GDK_KEY_i, GDK_KEY_o, GDK_KEY_Shift_R}};
-
-/* gtkopts key names for the first eight slots; x/y/z/mode have no conf
- * slots and always use the fallbacks. */
-const char *const kConfSlotNames[PAD_BUTTON_COUNT] = {
-    "up", "down",  "left",  "right", "a",     "b",
-    "c",  "start", nullptr, nullptr, nullptr, nullptr};
-
-guint conf_keyval(int player, int button)
-{
-  if (!kConfSlotNames[button])
-    return GDK_KEY_VoidSymbol;
-
-  const std::string key = std::string("key") + std::to_string(player + 1) +
-                          "_" + kConfSlotNames[button];
-  const char *value = gtkopts_getvalue(key.c_str());
-  if (!value || !*value)
-    return GDK_KEY_VoidSymbol;
-
-  return gdk_keyval_from_name(value);
 }
 
 }  // namespace
@@ -79,13 +66,14 @@ void input_copy_local_pad(int player, unsigned int *out)
 {
   if (out == nullptr)
     return;
-  if (player < 0 || player > 1) {
+  if (player < 0 || player >= PAD_PLAYER_COUNT) {
     for (int i = 0; i < PAD_BUTTON_COUNT; i++)
       out[i] = 0;
     return;
   }
   for (int i = 0; i < PAD_BUTTON_COUNT; i++)
-    out[i] = g_pads[player].b[i].load(std::memory_order_relaxed);
+    out[i] = pressed(g_keyboard_pads[player], i) |
+             pressed(g_gamepad_pads[player], i);
 }
 
 void input_set_netplay_drive(bool on)
@@ -95,16 +83,7 @@ void input_set_netplay_drive(bool on)
 
 InputController::InputController()
 {
-  /* Resolve every slot from the loaded configuration, falling back to the
-     built-in map where the keysym is missing or unrecognized. */
-  for (int player = 0; player < 2; player++) {
-    for (int button = 0; button < PAD_BUTTON_COUNT; button++) {
-      guint keyval = conf_keyval(player, button);
-      if (keyval == GDK_KEY_VoidSymbol)
-        keyval = kFallbackKeys[player][button];
-      m_keys[player][button] = keyval;
-    }
-  }
+  reload_mappings();
 
   m_key_controller = Gtk::EventControllerKey::create();
   m_key_controller->signal_key_pressed().connect(
@@ -140,12 +119,51 @@ void InputController::attach_to_widget(Gtk::Widget &widget)
 
 void InputController::release_all()
 {
-  for (int player = 0; player < 2; player++) {
+  for (int player = 0; player < PAD_PLAYER_COUNT; player++) {
     for (int button = 0; button < PAD_BUTTON_COUNT; button++) {
-      g_pads[player].b[button] = 0;
+      g_keyboard_pads[player].b[button] = 0;
+      g_gamepad_pads[player].b[button] = 0;
     }
   }
   publish_pads();
+}
+
+void InputController::reload_mappings()
+{
+  const auto keys = generator::gtkui::InputSettings::load();
+  const auto gamepads = generator::gtkui::GamepadSettings::load();
+  for (int player = 0; player < PAD_PLAYER_COUNT; player++) {
+    for (int button = 0; button < PAD_BUTTON_COUNT; button++) {
+      m_keys[player][button] = keys.keys[player][button];
+      m_gamepad_buttons[player][button] = gamepads.buttons[player][button];
+    }
+  }
+  /* Input held across the remap no longer matches its old slot. */
+  release_all();
+}
+
+void InputController::start_gamepad_capture(
+    int player, std::function<void(SDL_GamepadButton)> callback)
+{
+  m_gamepad_capture_player = player;
+  m_gamepad_capture = std::move(callback);
+}
+
+void InputController::stop_gamepad_capture()
+{
+  m_gamepad_capture = nullptr;
+  m_gamepad_capture_player = -1;
+}
+
+std::string InputController::gamepad_name(int player) const
+{
+  for (const auto &slot : m_gamepads) {
+    if (slot.gamepad && slot.player == player) {
+      const char *name = SDL_GetGamepadName(slot.gamepad);
+      return name ? name : "";
+    }
+  }
+  return {};
 }
 
 void InputController::poll_sdl_events()
@@ -160,6 +178,20 @@ void InputController::poll_sdl_events()
       close_gamepad(event.gdevice.which);
       break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+      if (m_gamepad_capture) {
+        /* Ignore other players' pads while capturing, but swallow their
+         * presses too so the preferences dialog never drives the game. */
+        if (gamepad_id_to_player(event.gbutton.which) !=
+            m_gamepad_capture_player)
+          break;
+        auto callback = std::move(m_gamepad_capture);
+        m_gamepad_capture = nullptr;
+        m_gamepad_capture_player = -1;
+        callback(static_cast<SDL_GamepadButton>(event.gbutton.button));
+        break;
+      }
+      handle_gamepad_button(event.gbutton);
+      break;
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
       handle_gamepad_button(event.gbutton);
       break;
@@ -188,15 +220,31 @@ void InputController::handle_key(guint keyval, bool pressed)
   /* A key drives exactly one pad: the first player whose map claims it.
      The default maps are disjoint, so this only arbitrates when a custom
      configuration binds one keysym to both. */
-  for (int player = 0; player < 2; player++) {
+  for (int player = 0; player < PAD_PLAYER_COUNT; player++) {
     for (int button = 0; button < PAD_BUTTON_COUNT; button++) {
       if (m_keys[player][button] == keyval) {
-        g_pads[player].b[button] = pressed ? 1u : 0u;
+        g_keyboard_pads[player].b[button] = pressed ? 1u : 0u;
         publish_pads();
         return;
       }
     }
   }
+}
+
+int InputController::free_gamepad_player() const
+{
+  for (int player = 0; player < PAD_PLAYER_COUNT; player++) {
+    bool used = false;
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+      if (m_gamepads[i].gamepad && m_gamepads[i].player == player) {
+        used = true;
+        break;
+      }
+    }
+    if (!used)
+      return player;
+  }
+  return -1;
 }
 
 void InputController::open_gamepad(SDL_JoystickID id)
@@ -208,13 +256,17 @@ void InputController::open_gamepad(SDL_JoystickID id)
     if (!m_gamepads[i].gamepad) {
       m_gamepads[i].gamepad = SDL_OpenGamepad(id);
       if (m_gamepads[i].gamepad) {
+        /* Extra pads beyond the two controller ports stay open but idle. */
         m_gamepads[i].id = id;
-        m_gamepads[i].player = m_num_gamepads;
+        m_gamepads[i].player = free_gamepad_player();
         m_gamepads[i].axis_x_active = 0;
         m_gamepads[i].axis_y_active = 0;
         m_num_gamepads++;
         std::cout << "Gamepad attached: "
-                  << SDL_GetGamepadName(m_gamepads[i].gamepad) << std::endl;
+                  << SDL_GetGamepadName(m_gamepads[i].gamepad);
+        if (m_gamepads[i].player >= 0)
+          std::cout << " (player " << m_gamepads[i].player + 1 << ")";
+        std::cout << std::endl;
       }
       break;
     }
@@ -248,62 +300,28 @@ int InputController::gamepad_id_to_player(SDL_JoystickID id)
 
 void InputController::handle_gamepad_button(const SDL_GamepadButtonEvent &event)
 {
-  int player = gamepad_id_to_player(event.which);
-  if (player < 0 || player > 1)
+  const int player = gamepad_id_to_player(event.which);
+  if (player < 0 || player >= PAD_PLAYER_COUNT)
     return;
 
-  bool pressed = (event.down);
-  PadState &controller = g_pads[player];
-  switch (event.button) {
-  case SDL_GAMEPAD_BUTTON_DPAD_UP:
-    controller.b[PAD_UP] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
-    controller.b[PAD_DOWN] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
-    controller.b[PAD_LEFT] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
-    controller.b[PAD_RIGHT] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_SOUTH:
-    controller.b[PAD_A] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_EAST:
-    controller.b[PAD_B] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_WEST:
-    controller.b[PAD_C] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_START:
-    controller.b[PAD_START] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
-    controller.b[PAD_X] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
-    controller.b[PAD_Y] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_LEFT_STICK:
-    controller.b[PAD_Z] = pressed;
-    break;
-  case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
-    controller.b[PAD_MODE] = pressed;
-    break;
+  const auto button = static_cast<SDL_GamepadButton>(event.button);
+  for (int slot = 0; slot < PAD_BUTTON_COUNT; slot++) {
+    if (m_gamepad_buttons[player][slot] == button) {
+      g_gamepad_pads[player].b[slot] = event.down ? 1u : 0u;
+      publish_pads();
+      return;
+    }
   }
-
-  publish_pads();
 }
 
 void InputController::handle_gamepad_axis(const SDL_GamepadAxisEvent &event)
 {
-  int player = gamepad_id_to_player(event.which);
-  if (player < 0 || player > 1)
+  const int player = gamepad_id_to_player(event.which);
+  if (player < 0 || player >= PAD_PLAYER_COUNT)
     return;
 
   const int DEADZONE = 8000;
-  PadState &controller = g_pads[player];
+  PadState &controller = g_gamepad_pads[player];
 
   if (event.axis == SDL_GAMEPAD_AXIS_LEFTX) {
     if (event.value < -DEADZONE) {

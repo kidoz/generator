@@ -5,7 +5,9 @@
 #include "firmware_preferences.hpp"
 #include "ui_bridge.hpp"
 #include <algorithm>
+#include <functional>
 #include <iostream>
+#include <utility>
 
 #include "generator.h"
 #include "gensoundp.h"
@@ -352,7 +354,38 @@ void GeneratorApp::on_action_preferences()
     m_prefs_dialog = std::make_unique<PreferencesDialog>(
         *m_main_window, [this] { m_main_window->apply_video_settings(); },
         [this](int factor) { m_main_window->resize_video(factor); },
-        [this] { update_audio_status(); });
+        [this] { update_audio_status(); },
+        PreferencesDialog::InputCallbacks{
+            .changed =
+                [this] {
+                  if (m_main_window)
+                    m_main_window->get_input_controller().reload_mappings();
+                },
+            .current_system =
+                [] {
+                  return g_emulator_core ? g_emulator_core->media_info().system
+                                         : generator::SystemKind::MegaDrive;
+                },
+            .gamepad_name =
+                [this](int player) {
+                  return m_main_window ? m_main_window->get_input_controller()
+                                             .gamepad_name(player)
+                                       : std::string{};
+                },
+            .begin_gamepad_capture =
+                [this](int player,
+                       std::function<void(SDL_GamepadButton)> callback) {
+                  if (m_main_window)
+                    m_main_window->get_input_controller().start_gamepad_capture(
+                        player, std::move(callback));
+                },
+            .cancel_gamepad_capture =
+                [this] {
+                  if (m_main_window)
+                    m_main_window->get_input_controller()
+                        .stop_gamepad_capture();
+                },
+        });
   }
   if (m_prefs_dialog) {
     m_prefs_dialog->present();

@@ -355,6 +355,18 @@ if ui_backend == 'gtk4'
     suite: 'catch2',
     env: ['SDL_AUDIODRIVER=dummy']
   )
+  test_input_preferences = executable('test_input_preferences',
+    'test_input_preferences.cpp',
+    '../src/ui/gtkmm/input_preferences.cpp',
+    '../src/ui/gtkmm/gamepad_preferences.cpp',
+    include_directories: [include_directories('../src/ui/gtkmm'), core_inc],
+    dependencies: [catch2_dep, gtk4_dep, sdl3_dep, gtkopts_dep],
+    build_by_default: false
+  )
+  test('input_preferences', test_input_preferences,
+    timeout: 30,
+    suite: 'catch2'
+  )
   video_presentation_test_sources = files(
     '../src/ui/gtkmm/video_presentation.cpp',
     '../src/video/uiplot.cpp',
@@ -376,6 +388,8 @@ if ui_backend == 'gtk4'
     '../src/ui/gtkmm/preferences_dialog.cpp',
     '../src/ui/gtkmm/firmware_preferences.cpp',
     '../src/ui/gtkmm/audio_preferences.cpp',
+    '../src/ui/gtkmm/input_preferences.cpp',
+    '../src/ui/gtkmm/gamepad_preferences.cpp',
     '../src/ui/gtkmm/emulator_view.cpp',
     '../src/ui/gtkmm/emulator_thread.cpp',
     '../src/platform/sdl3/gensoundp_sdl3.cpp',

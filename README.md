@@ -130,6 +130,17 @@ meson setup build --buildtype=release -Dui-backend=gtk4
 - `Space` - Pause/Resume
 - `Ctrl+Q` - Quit
 
+To remap the emulated pads, open **Preferences → Input**. Choose **Settings
+for** to switch between Master System and the shared Genesis / 32X / Sega CD
+layout, then use **Configure** to select one player's keyboard or gamepad. The
+Master System layout shows Button 1, Button 2, and player 1's console Pause;
+the Genesis-family layout covers all twelve pad lines. Click a binding and
+press its replacement; an already-used binding is refused (keyboard keys
+cannot be shared between players, while each gamepad has its own map).
+**Reset these bindings** restores the visible bindings for the selected player
+and device. Gamepads use SDL's standard layout and can be connected or removed
+while Generator runs; the first connected pad drives Player 1.
+
 ## Supported ROM Formats
 
 - `.bin` - Raw binary ROM dumps

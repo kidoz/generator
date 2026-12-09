@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Keyboard and gamepad input remapping for both players in GTK4 **Preferences → Input**
 - Sega Master System emulation with the Z80 CPU, Mode 4 VDP, SN76489 PSG, and NTSC/PAL timing
 - Sega and Codemasters cartridge mappers with battery-backed SRAM persistence
 - Master System save states with per-ROM slot storage

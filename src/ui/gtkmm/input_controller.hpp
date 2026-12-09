@@ -1,26 +1,14 @@
 #pragma once
 
+#include <functional>
+#include <string>
+
 #include <gtkmm.h>
 #include <SDL3/SDL.h>
 
-#define MAX_GAMEPADS 4
+#include "pad_controls.hpp"
 
-/* The twelve pad lines EmulatorCore::set_input consumes, in call order. */
-enum PadButton {
-  PAD_UP,
-  PAD_DOWN,
-  PAD_LEFT,
-  PAD_RIGHT,
-  PAD_A,
-  PAD_B,
-  PAD_C,
-  PAD_START,
-  PAD_X,
-  PAD_Y,
-  PAD_Z,
-  PAD_MODE,
-  PAD_BUTTON_COUNT
-};
+#define MAX_GAMEPADS 4
 
 /* Snapshot of one local pad. out must hold PAD_BUTTON_COUNT values.
  * While netplay drives the frame, publish_pads leaves set_input to the
@@ -50,6 +38,17 @@ public:
   // Release every pad line (after a save-state load or focus loss).
   void release_all();
 
+  // Re-read the keyboard and gamepad bindings from the gtkopts table and
+  // drop any pressed state that belonged to the previous map.
+  void reload_mappings();
+
+  /* Route the selected player's next gamepad button press to callback instead
+   * of the pad. Used by the preferences dialog to capture a new binding. */
+  void start_gamepad_capture(int player,
+                             std::function<void(SDL_GamepadButton)> callback);
+  void stop_gamepad_capture();
+  std::string gamepad_name(int player) const;
+
 private:
   // GTKmm Keyboard signals
   bool on_key_pressed(guint keyval, guint keycode, Gdk::ModifierType state);
@@ -61,6 +60,7 @@ private:
   // SDL3 Gamepad handling
   void open_gamepad(SDL_JoystickID id);
   void close_gamepad(SDL_JoystickID id);
+  int free_gamepad_player() const;
   int gamepad_id_to_player(SDL_JoystickID id);
   void handle_gamepad_button(const SDL_GamepadButtonEvent &event);
   void handle_gamepad_axis(const SDL_GamepadAxisEvent &event);
@@ -70,8 +70,11 @@ private:
   GamepadSlot m_gamepads[MAX_GAMEPADS];
   int m_num_gamepads{0};
   bool m_sdl_gamepad_ready{false};
+  std::function<void(SDL_GamepadButton)> m_gamepad_capture;
+  int m_gamepad_capture_player{-1};
 
-  /* Resolved keysym per pad line: m_keys[player][PadButton]. Built from
-   * the key1_x / key2_x gtkopts entries with built-in fallbacks. */
-  guint m_keys[2][PAD_BUTTON_COUNT]{};
+  /* Resolved bindings per pad line. Refreshed from the key1_* / key2_*
+   * and gp1_* / gp2_* gtkopts entries by reload_mappings(). */
+  guint m_keys[PAD_PLAYER_COUNT][PAD_BUTTON_COUNT]{};
+  SDL_GamepadButton m_gamepad_buttons[PAD_PLAYER_COUNT][PAD_BUTTON_COUNT]{};
 };

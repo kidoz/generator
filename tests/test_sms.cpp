@@ -231,6 +231,25 @@ TEST_CASE("SMS pads use active-low two-button ports", "[sms]")
   CHECK((machine.io_debug_read(0xDD) & 0x08) == 0);
 }
 
+TEST_CASE("SMS Pause belongs to player 1 and survives player 2 updates",
+          "[sms]")
+{
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_boot_rom()));
+  machine.set_input(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  CHECK(machine.cpu_debug().save_snapshot().nmi_line);
+
+  machine.set_input(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  CHECK(machine.cpu_debug().save_snapshot().nmi_line);
+  machine.set_input(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  CHECK(machine.cpu_debug().save_snapshot().nmi_line);
+
+  machine.set_input(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  CHECK_FALSE(machine.cpu_debug().save_snapshot().nmi_line);
+  machine.set_input(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  CHECK_FALSE(machine.cpu_debug().save_snapshot().nmi_line);
+}
+
 TEST_CASE("SMS state restore is byte-identical and continuous", "[sms]")
 {
   const char *path = "test_sms_state.gst";
