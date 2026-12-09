@@ -1,381 +1,66 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "sh2.hpp"
+#include "sh2_opcode.hpp"
 
 #include <algorithm>
+#include <array>
 
 namespace generator {
 
 namespace {
 
-template <unsigned Bits> int32_t sign_extend(uint32_t value)
-{
-  constexpr uint32_t sign = 1u << (Bits - 1);
-  return (int32_t)((value ^ sign) - sign);
-}
+using namespace sh2_detail;
 
-void set_t(uint16_t &sr, bool value)
-{
-  sr = (sr & ~1) | value;
-}
-
-void accumulate(uint32_t &mach, uint32_t &macl, int64_t product)
-{
-  const uint64_t accumulator =
-      ((uint64_t)mach << 32 | macl) + (uint64_t)product;
-  mach = (uint32_t)(accumulator >> 32);
-  macl = (uint32_t)accumulator;
-}
-
-enum LoadDestination : uint8_t {
-  LoadNone,
-  LoadRegister,
-  LoadSr,
-  LoadGbr,
-  LoadVbr,
-  LoadPr,
-  LoadMach,
-  LoadMacl,
+// Pipeline properties depend only on the fetched instruction word. Both SH-2s
+// share the same four-byte entry for each possible word.
+struct OpcodeInfo {
+  uint16_t load_destination : 3;
+  uint16_t load_register : 4;
+  uint16_t memory_accesses : 2;
+  uint16_t multiplier : 3;
+  uint16_t rewrites_pc : 1;
+  uint16_t disables_interrupts : 1;
+  uint16_t accesses_multiplier : 1;
+  uint16_t load_use_regs = 0;
 };
+static_assert(sizeof(OpcodeInfo) == 4);
 
-enum Multiplier : uint8_t {
-  MultiplyNone,
-  MultiplyWord,
-  MultiplyMacW,
-  MultiplyMacL,
-  MultiplyDmul,
-};
-
-uint16_t register_sources(uint16_t op)
-{
-  const uint32_t n = (op >> 8) & 0xF;
-  const uint32_t m = (op >> 4) & 0xF;
-  const uint32_t low = op & 0xF;
-  const uint32_t reg_n = 1u << n;
-  const uint32_t reg_m = 1u << m;
-  switch (op >> 12) {
-  case 0:
-    if (low == 3 || low == 7 || low == 0xF)
-      return reg_n | reg_m;
-    if (low >= 4 && low <= 6)
-      return reg_n | reg_m | 1;
-    if (op == 0x002B)
-      return 1u << 15;
-    return 0;
-  case 1:
-  case 2:
-  case 3:
-    return reg_n | reg_m;
-  case 4:
-    return low >= 0xC ? reg_n | reg_m : reg_n;
-  case 5:
-    return reg_m;
-  case 6:
-    return reg_m;
-  case 7:
-    return reg_n;
-  case 8:
-    if (n <= 2)
-      return reg_m | 1;
-    if (n >= 4 && n <= 6)
-      return reg_m;
-    if (n == 8)
-      return 1;
-    return 0;
-  case 0xC:
-    if (n <= 2 || (n >= 8 && n != 0xC && n != 0xD && n != 0xE))
-      return 1;
-    if (n == 3)
-      return 1u << 15;
-    if (n >= 0xC)
-      return 1;
-    return 0;
-  default:
-    return 0;
+const auto kOpcodeInfo = [] {
+  std::array<OpcodeInfo, 1u << 16> table{};
+  for (size_t i = 0; i < table.size(); ++i) {
+    const auto op = static_cast<uint16_t>(i);
+    auto &info = table[i];
+    uint8_t reg = 0;
+    info.load_destination = loaded_destination(op, reg);
+    info.load_register = reg;
+    info.memory_accesses = memory_accesses(op);
+    info.multiplier = multiplier(op);
+    info.rewrites_pc = rewrites_pc(op);
+    info.disables_interrupts = disables_interrupts(op);
+    info.accesses_multiplier = accesses_multiplier(op);
+    info.load_use_regs = load_use_regs(op);
   }
-}
-
-bool reads_t(uint16_t op)
-{
-  if ((op & 0xF00F) == 0x3004 || (op & 0xF00F) == 0x300A ||
-      (op & 0xF00F) == 0x300E || (op & 0xF00F) == 0x600A)
-    return true;
-  if ((op & 0xF0FF) == 0x4024 || (op & 0xF0FF) == 0x4025 ||
-      (op & 0xF0FF) == 0x0029)
-    return true;
-  return (op & 0xF000) == 0x8000 &&
-         (((op >> 8) & 0xF) == 9 || ((op >> 8) & 0xF) == 0xB ||
-          ((op >> 8) & 0xF) == 0xD || ((op >> 8) & 0xF) == 0xF);
-}
-
-bool reads_gbr(uint16_t op)
-{
-  const uint32_t n = (op >> 8) & 0xF;
-  return (op >> 12) == 0xC && n != 3 && n != 7;
-}
-
-bool reads_pr(uint16_t op)
-{
-  return op == 0x000B || (op & 0xF0FF) == 0x002A || (op & 0xF0FF) == 0x4022;
-}
-
-uint8_t loaded_destination(uint16_t op, uint8_t &reg)
-{
-  const uint32_t n = (op >> 8) & 0xF;
-  const uint32_t low = op & 0xF;
-  reg = n;
-  switch (op >> 12) {
-  case 0:
-    if (low >= 0xC && low <= 0xE)
-      return LoadRegister;
-    return 0;
-  case 4:
-    switch (op & 0xFF) {
-    case 0x06:
-      return LoadMach;
-    case 0x07:
-      return LoadSr;
-    case 0x16:
-      return LoadMacl;
-    case 0x17:
-      return LoadGbr;
-    case 0x26:
-      return LoadPr;
-    case 0x27:
-      return LoadVbr;
-    default:
-      return 0;
-    }
-  case 5:
-    return LoadRegister;
-  case 6:
-    return low <= 2 || (low >= 4 && low <= 6) ? LoadRegister : LoadNone;
-  case 8:
-    reg = 0;
-    return n >= 4 && n <= 6 ? LoadRegister : LoadNone;
-  case 9:
-  case 0xD:
-    return LoadRegister;
-  case 0xC:
-    reg = 0;
-    return (n >= 4 && n <= 6) || n >= 0xC ? LoadRegister : LoadNone;
-  default:
-    return LoadNone;
-  }
-}
-
-bool load_use_conflict(uint16_t op, uint8_t destination, uint8_t reg)
-{
-  if (destination == LoadRegister) {
-    uint8_t next_reg = 0;
-    if (loaded_destination(op, next_reg) == LoadRegister && next_reg == reg)
-      return false;
-    if ((op & 0xF00F) == 0x000F || (op & 0xF00F) == 0x400F)
-      return false;
-    return (register_sources(op) & (1u << reg)) != 0;
-  }
-  if (destination == LoadSr)
-    return reads_t(op);
-  if (destination == LoadGbr)
-    return reads_gbr(op);
-  if (destination == LoadVbr)
-    return (op & 0xFF00) == 0xC300;
-  if (destination == LoadPr)
-    return reads_pr(op);
-  if (destination == LoadMach || destination == LoadMacl) {
-    if ((op & 0xF00F) == 0x000F || (op & 0xF00F) == 0x400F)
-      return true;
-    const uint32_t n = (op >> 8) & 0xF;
-    if ((op & 0xF00F) == 0x000A)
-      return n == (destination == LoadMach ? 0 : 1);
-    switch (op & 0xF0FF) {
-    case 0x4002:
-      return destination == LoadMach;
-    case 0x4012:
-      return destination == LoadMacl;
-    default:
-      return false;
-    }
-  }
-  return false;
-}
-
-bool rewrites_pc(uint16_t op)
-{
-  const uint32_t n = (op >> 8) & 0xF;
-  switch (op >> 12) {
-  case 0:
-    return op == 0x000B || op == 0x002B || (op & 0xF0FF) == 0x0003 ||
-           (op & 0xF0FF) == 0x0023;
-  case 4:
-    return (op & 0xF0FF) == 0x400B || (op & 0xF0FF) == 0x402B;
-  case 8:
-    return n == 9 || n == 0xB || n == 0xD || n == 0xF;
-  case 0xA:
-  case 0xB:
-    return true;
-  case 0xC:
-    return n == 3;
-  default:
-    return false;
-  }
-}
-
-bool disables_interrupts(uint16_t op)
-{
-  const uint32_t low = op & 0xF;
-  if ((op >> 12) == 0 && ((op >> 4) & 0xF) < 3)
-    return low == 2 || low == 0xA;
-  if ((op >> 12) != 4)
-    return false;
-  switch (op & 0xFF) {
-  case 0x02:
-  case 0x03:
-  case 0x06:
-  case 0x07:
-  case 0x0A:
-  case 0x0E:
-  case 0x12:
-  case 0x13:
-  case 0x16:
-  case 0x17:
-  case 0x1A:
-  case 0x1E:
-  case 0x22:
-  case 0x23:
-  case 0x26:
-  case 0x27:
-  case 0x2A:
-  case 0x2E:
-    return true;
-  default:
-    return false;
-  }
-}
-
-uint8_t memory_accesses(uint16_t op)
-{
-  const uint32_t n = (op >> 8) & 0xF;
-  const uint32_t low = op & 0xF;
-  switch (op >> 12) {
-  case 0:
-    if (low == 7 || low == 0xF)
-      return 2;
-    if ((low >= 4 && low <= 6) || (low >= 0xC && low <= 0xE))
-      return 1;
-    if (op == 0x0028)
-      return 1;
-    return 0;
-  case 1:
-  case 5:
-  case 9:
-  case 0xD:
-    return 1;
-  case 2:
-    return low <= 6 || low >= 0xE ? 1 : 0;
-  case 3:
-    return low == 5 || low == 0xD ? 2 : 0;
-  case 4:
-    if (low == 0xF)
-      return 2;
-    switch (op & 0xFF) {
-    case 0x02:
-    case 0x03:
-    case 0x06:
-    case 0x07:
-    case 0x0A:
-    case 0x12:
-    case 0x13:
-    case 0x16:
-    case 0x17:
-    case 0x1A:
-    case 0x22:
-    case 0x23:
-    case 0x26:
-    case 0x27:
-      return 1;
-    default:
-      return 0;
-    }
-  case 6:
-    return low <= 2 || (low >= 4 && low <= 6);
-  case 8:
-    return n <= 6;
-  case 0xC:
-    return (n <= 6 && n != 3) || n >= 0xC;
-  default:
-    return 0;
-  }
-}
-
-uint8_t multiplier(uint16_t op)
-{
-  if ((op & 0xF00F) == 0x200E || (op & 0xF00F) == 0x200F)
-    return MultiplyWord;
-  if ((op & 0xF00F) == 0x0007 || (op & 0xF00F) == 0x3005 ||
-      (op & 0xF00F) == 0x300D)
-    return MultiplyDmul;
-  if ((op & 0xF00F) == 0x000F)
-    return MultiplyMacL;
-  if ((op & 0xF00F) == 0x400F)
-    return MultiplyMacW;
-  return MultiplyNone;
-}
-
-bool accesses_multiplier(uint16_t op)
-{
-  if (op == 0x0028)
-    return true;
-  const uint32_t n = (op >> 8) & 0xF;
-  if ((op & 0xF00F) == 0x000A)
-    return n < 2;
-  switch (op & 0xF0FF) {
-  case 0x4002:
-  case 0x400A:
-  case 0x4012:
-  case 0x401A:
-  case 0x4006:
-  case 0x4016:
-    return true;
-  default:
-    return false;
-  }
-}
-
-uint32_t multiplier_penalty(uint8_t previous, uint16_t op, uint8_t gap)
-{
-  if (previous == MultiplyNone)
-    return 0;
-  const uint8_t current = multiplier(op);
-  if (previous == MultiplyWord || previous == MultiplyMacW) {
-    if (gap != 0)
-      return 0;
-    if (current == MultiplyWord || accesses_multiplier(op))
-      return 2;
-    return 0;
-  }
-  if ((current == MultiplyMacW || current == MultiplyMacL ||
-       current == MultiplyDmul) &&
-      gap != 0)
-    return 0;
-  if (current == MultiplyWord && gap != 0)
-    return gap == 1 ? 1 : 0;
-  if (current == MultiplyMacW || current == MultiplyMacL ||
-      current == MultiplyDmul || current == MultiplyWord)
-    return 2;
-  return accesses_multiplier(op) && gap < 4 ? 4 - gap : 0;
-}
+  return table;
+}();
 
 }  // namespace
 
-Sh2::Sh2(Sh2BusInterface &bus) : m_bus(bus), m_cache(*this), m_dmac(*this)
+Sh2::Sh2(Sh2BusInterface &bus)
+    : m_bus(bus), m_cache(*this), m_dmac(*this),
+      m_block_cache(std::make_unique<Sh2BlockCache>())
 {
 }
 
 uint32_t Sh2::bus_read(uint32_t address, uint32_t size)
 {
-  if (!m_dmac_access && m_dmac.blocks_cpu()) {
-    m_cpu_bus_wait = true;
-    return 0;
+  if (!m_dmac_access) {
+    if (m_dmac.blocks_cpu()) {
+      m_cpu_bus_wait = true;
+      return 0;
+    }
+    m_bus_access_count++;
+    m_last_bus_addr = address;
+    m_last_bus_write = false;
   }
   if (address < 0xFFFFFE00 && m_write_buffer != 0) {
     m_stall_cycles += m_write_buffer;
@@ -396,9 +81,14 @@ uint32_t Sh2::bus_read(uint32_t address, uint32_t size)
 
 void Sh2::bus_write(uint32_t address, uint32_t size, uint32_t value)
 {
-  if (!m_dmac_access && m_dmac.blocks_cpu()) {
-    m_cpu_bus_wait = true;
-    return;
+  if (!m_dmac_access) {
+    if (m_dmac.blocks_cpu()) {
+      m_cpu_bus_wait = true;
+      return;
+    }
+    m_bus_access_count++;
+    m_last_bus_addr = address;
+    m_last_bus_write = true;
   }
   const uint32_t wait = m_bsc.access_wait_states(
       address, true, m_bus.access_wait_states(address, true));
@@ -436,18 +126,22 @@ bool Sh2::address_error(uint32_t address, uint32_t size, bool pc_relative)
 
 uint8_t Sh2::read8(uint32_t address)
 {
-  if (address_error(address, 1))
-    return 0;
-  m_irl_delay = address >= 0xFFFFFE00 ? 2 : 5;
-  if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
-    return m_frt.read(address);
-  if (address == 0xFFFFFE71 || address == 0xFFFFFE72)
-    return m_dmac.read8(address);
-  if (address == 0xFFFFFE92)
-    return m_cache.read_ccr();
-  if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
-    stall_divu();
-    return 0;
+  if (address >= 0xFFFFFE00) [[unlikely]] {
+    if (address_error(address, 1))
+      return 0;
+    m_irl_delay = 2;
+    if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
+      return m_frt.read(address);
+    if (address == 0xFFFFFE71 || address == 0xFFFFFE72)
+      return m_dmac.read8(address);
+    if (address == 0xFFFFFE92)
+      return m_cache.read_ccr();
+    if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
+      stall_divu();
+      return 0;
+    }
+  } else {
+    m_irl_delay = 5;
   }
   const uint8_t value = m_cache.read8(address);
   m_stall_cycles += m_cache.take_wait_states();
@@ -456,30 +150,37 @@ uint8_t Sh2::read8(uint32_t address)
 
 uint16_t Sh2::read16(uint32_t address, bool pc_relative, bool instruction)
 {
-  if (address_error(address, 2, pc_relative))
+  if (address_error(address, 2, pc_relative)) [[unlikely]]
     return 0;
   if (!instruction)
     m_irl_delay = address >= 0xFFFFFE00 ? 2 : 5;
-  if (address >= 0xFFFFFFE2 && address <= 0xFFFFFFFA)
-    return m_bsc.read16(address);
-  if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
-    stall_divu();
-    return m_divu.read16(address);
-  }
-  if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
-    return 0;
-  switch (address) {
-  case 0xFFFFFEE2:
-  case 0xFFFFFEE0:
-  case 0xFFFFFE60:
-  case 0xFFFFFE62:
-  case 0xFFFFFE64:
-  case 0xFFFFFE66:
-  case 0xFFFFFE68:
-  case 0xFFFFFEE4:
-    return m_intc.read16(address);
-  default:
-    break;
+  if (address >= 0xFFFFFE00) [[unlikely]] {
+    if (address >= 0xFFFFFFE2 && address <= 0xFFFFFFFA) {
+      if (!m_bsc_retry_full_saved) {
+        m_bsc_retry_full = m_bsc.save();
+        m_bsc_retry_full_saved = true;
+      }
+      return m_bsc.read16(address);
+    }
+    if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
+      stall_divu();
+      return m_divu.read16(address);
+    }
+    if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
+      return 0;
+    switch (address) {
+    case 0xFFFFFEE2:
+    case 0xFFFFFEE0:
+    case 0xFFFFFE60:
+    case 0xFFFFFE62:
+    case 0xFFFFFE64:
+    case 0xFFFFFE66:
+    case 0xFFFFFE68:
+    case 0xFFFFFEE4:
+      return m_intc.read16(address);
+    default:
+      break;
+    }
   }
   const uint16_t value = m_cache.read16(address, instruction);
   m_stall_cycles += m_cache.take_wait_states();
@@ -488,20 +189,27 @@ uint16_t Sh2::read16(uint32_t address, bool pc_relative, bool instruction)
 
 uint32_t Sh2::read32(uint32_t address, bool pc_relative, bool instruction)
 {
-  if (address_error(address, 4, pc_relative))
+  if (address_error(address, 4, pc_relative)) [[unlikely]]
     return 0;
   if (!instruction)
     m_irl_delay = address >= 0xFFFFFE00 ? 2 : 5;
-  if (address >= 0xFFFFFFE0 && address <= 0xFFFFFFF8)
-    return m_bsc.read32(address);
-  if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
-    stall_divu();
-    return m_divu.read32(address);
+  if (address >= 0xFFFFFE00) [[unlikely]] {
+    if (address >= 0xFFFFFFE0 && address <= 0xFFFFFFF8) {
+      if (!m_bsc_retry_full_saved) {
+        m_bsc_retry_full = m_bsc.save();
+        m_bsc_retry_full_saved = true;
+      }
+      return m_bsc.read32(address);
+    }
+    if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
+      stall_divu();
+      return m_divu.read32(address);
+    }
+    if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
+      return 0;
+    if (address >= 0xFFFFFF80 && address <= 0xFFFFFFB0)
+      return m_dmac.read32(address);
   }
-  if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
-    return 0;
-  if (address >= 0xFFFFFF80 && address <= 0xFFFFFFB0)
-    return m_dmac.read32(address);
   const uint32_t value = m_cache.read32(address, instruction);
   m_stall_cycles += m_cache.take_wait_states();
   return value;
@@ -509,23 +217,25 @@ uint32_t Sh2::read32(uint32_t address, bool pc_relative, bool instruction)
 
 void Sh2::write8(uint32_t address, uint8_t value)
 {
-  if (address_error(address, 1))
-    return;
-  if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19) {
-    m_frt.write(address, value);
-    return;
-  }
-  if (address == 0xFFFFFE71 || address == 0xFFFFFE72) {
-    m_dmac.write8(address, value);
-    return;
-  }
-  if (address == 0xFFFFFE92) {
-    m_cache.write_ccr(value);
-    return;
-  }
-  if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
-    stall_divu();
-    return;
+  if (address >= 0xFFFFFE00) [[unlikely]] {
+    if (address_error(address, 1))
+      return;
+    if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19) {
+      m_frt.write(address, value);
+      return;
+    }
+    if (address == 0xFFFFFE71 || address == 0xFFFFFE72) {
+      m_dmac.write8(address, value);
+      return;
+    }
+    if (address == 0xFFFFFE92) {
+      m_cache.write_ccr(value);
+      return;
+    }
+    if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
+      stall_divu();
+      return;
+    }
   }
   m_cache.write8(address, value);
   m_stall_cycles += m_cache.take_wait_states();
@@ -533,32 +243,38 @@ void Sh2::write8(uint32_t address, uint8_t value)
 
 void Sh2::write16(uint32_t address, uint16_t value)
 {
-  if (address_error(address, 2))
+  if (address_error(address, 2)) [[unlikely]]
     return;
-  if (address >= 0xFFFFFFE2 && address <= 0xFFFFFFFA) {
-    m_bsc.write16(address, value);
-    return;
-  }
-  if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
-    stall_divu();
-    m_divu.write16(address, value);
-    return;
-  }
-  if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
-    return;
-  switch (address) {
-  case 0xFFFFFEE2:
-  case 0xFFFFFEE0:
-  case 0xFFFFFE60:
-  case 0xFFFFFE62:
-  case 0xFFFFFE64:
-  case 0xFFFFFE66:
-  case 0xFFFFFE68:
-  case 0xFFFFFEE4:
-    m_intc.write16(address, value);
-    return;
-  default:
-    break;
+  if (address >= 0xFFFFFE00) [[unlikely]] {
+    if (address >= 0xFFFFFFE2 && address <= 0xFFFFFFFA) {
+      if (!m_bsc_retry_full_saved) {
+        m_bsc_retry_full = m_bsc.save();
+        m_bsc_retry_full_saved = true;
+      }
+      m_bsc.write16(address, value);
+      return;
+    }
+    if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
+      stall_divu();
+      m_divu.write16(address, value);
+      return;
+    }
+    if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
+      return;
+    switch (address) {
+    case 0xFFFFFEE2:
+    case 0xFFFFFEE0:
+    case 0xFFFFFE60:
+    case 0xFFFFFE62:
+    case 0xFFFFFE64:
+    case 0xFFFFFE66:
+    case 0xFFFFFE68:
+    case 0xFFFFFEE4:
+      m_intc.write16(address, value);
+      return;
+    default:
+      break;
+    }
   }
   m_cache.write16(address, value);
   m_stall_cycles += m_cache.take_wait_states();
@@ -566,22 +282,28 @@ void Sh2::write16(uint32_t address, uint16_t value)
 
 void Sh2::write32(uint32_t address, uint32_t value)
 {
-  if (address_error(address, 4))
+  if (address_error(address, 4)) [[unlikely]]
     return;
-  if (address >= 0xFFFFFFE0 && address <= 0xFFFFFFF8) {
-    m_bsc.write32(address, value);
-    return;
-  }
-  if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
-    stall_divu();
-    m_divu.write32(address, value);
-    return;
-  }
-  if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
-    return;
-  if (address >= 0xFFFFFF80 && address <= 0xFFFFFFB0) {
-    m_dmac.write32(address, value);
-    return;
+  if (address >= 0xFFFFFE00) [[unlikely]] {
+    if (address >= 0xFFFFFFE0 && address <= 0xFFFFFFF8) {
+      if (!m_bsc_retry_full_saved) {
+        m_bsc_retry_full = m_bsc.save();
+        m_bsc_retry_full_saved = true;
+      }
+      m_bsc.write32(address, value);
+      return;
+    }
+    if (address >= 0xFFFFFF00 && address <= 0xFFFFFF14) {
+      stall_divu();
+      m_divu.write32(address, value);
+      return;
+    }
+    if (address >= 0xFFFFFE10 && address <= 0xFFFFFE19)
+      return;
+    if (address >= 0xFFFFFF80 && address <= 0xFFFFFFB0) {
+      m_dmac.write32(address, value);
+      return;
+    }
   }
   m_cache.write32(address, value);
   m_stall_cycles += m_cache.take_wait_states();
@@ -615,13 +337,8 @@ void Sh2::stall_divu()
   m_stall_cycles += stall;
 }
 
-uint32_t Sh2::advance_cycles(uint32_t cycles)
+[[gnu::noinline]] void Sh2::dispatch_peripheral_interrupts()
 {
-  m_stall_cycles = 0;
-  m_frt.advance(cycles);
-  m_bsc.advance(cycles);
-  m_divu.advance(cycles);
-  m_dmac.advance(cycles);
   if (m_dmac.completion_pending(0))
     request_interrupt(m_dmac.vector(0), m_intc.dmac_priority());
   if (m_dmac.completion_pending(1))
@@ -638,10 +355,27 @@ uint32_t Sh2::advance_cycles(uint32_t cycles)
     request_interrupt(m_intc.frt_compare_vector(), m_intc.frt_priority());
   if (m_frt.overflow_interrupt_pending())
     request_interrupt(m_intc.frt_overflow_vector(), m_intc.frt_priority());
-  m_irl_delay -= std::min<uint32_t>(m_irl_delay, cycles);
-  if (m_irl_delay == 0 && m_intc.irl_level() != 0)
+}
+
+uint32_t Sh2::advance_cycles(uint32_t cycles)
+{
+  m_stall_cycles = 0;
+  m_frt.advance(cycles);
+  m_bsc.advance(cycles);
+  m_divu.advance(cycles);
+  m_dmac.advance(cycles);
+  const bool any_peripheral_irq =
+      m_dmac.completion_pending(0) | m_dmac.completion_pending(1) |
+      m_dmac.address_error_pending() | m_divu.overflow_interrupt_pending() |
+      m_bsc.compare_interrupt_pending() | m_frt.compare_interrupt_pending() |
+      m_frt.overflow_interrupt_pending();
+  if (any_peripheral_irq) [[unlikely]]
+    dispatch_peripheral_interrupts();
+  m_irl_delay = static_cast<uint8_t>(m_irl_delay -
+                                     std::min<uint32_t>(m_irl_delay, cycles));
+  if (m_intc.irl_level() != 0 && m_irl_delay == 0) [[unlikely]]
     request_interrupt(m_intc.irl_vector(), m_intc.irl_level());
-  const uint32_t drain = m_write_fresh && cycles != 0 ? cycles - 1 : cycles;
+  const uint32_t drain = cycles - (m_write_fresh && cycles != 0 ? 1u : 0u);
   m_write_buffer -= std::min(m_write_buffer, drain);
   m_write_fresh = false;
   return cycles + m_stall_cycles;
@@ -689,29 +423,37 @@ void Sh2::reset()
   m_write_fresh = false;
   m_interrupt_block = false;
   m_irl_delay = 0;
+  m_wait_valid = false;
+  m_block_cache->clear();
 }
 
 uint16_t Sh2::fetch16()
 {
   const uint32_t address = m_pc & ~3u;
   if (!m_fetch_valid || m_fetch_address != address) {
-    for (auto &entry : m_fetch_ahead) {
-      if (entry.valid && entry.address == address) {
-        m_fetch_data = entry.data;
-        m_fetch_address = address;
-        m_fetch_valid = 1;
-        entry = {};
-        break;
-      }
+    if (m_fetch_ahead[0].valid && m_fetch_ahead[0].address == address) {
+      m_fetch_data = m_fetch_ahead[0].data;
+      m_fetch_address = address;
+      m_fetch_valid = 1;
+      m_fetch_ahead[0] = {};
+    } else if (m_fetch_ahead[1].valid && m_fetch_ahead[1].address == address) {
+      m_fetch_data = m_fetch_ahead[1].data;
+      m_fetch_address = address;
+      m_fetch_valid = 1;
+      m_fetch_ahead[1] = {};
+    } else if (address < 0xFFFFFE00) [[likely]] {
+      m_fetch_data = m_cache.read32(address, true);
+      m_stall_cycles += m_cache.take_wait_states();
+      m_fetch_address = address;
+      m_fetch_valid = !m_address_error;
+    } else {
+      m_fetch_data = read32(address, false, true);
+      m_fetch_address = address;
+      m_fetch_valid = !m_address_error;
     }
   }
-  if (!m_fetch_valid || m_fetch_address != address) {
-    m_fetch_data = read32(address, false, true);
-    m_fetch_address = address;
-    m_fetch_valid = !m_address_error;
-  }
-  const uint16_t opcode =
-      (m_pc & 2) != 0 ? (uint16_t)m_fetch_data : m_fetch_data >> 16;
+  const uint32_t shift = ((~m_pc) & 2u) << 3;
+  const uint16_t opcode = static_cast<uint16_t>(m_fetch_data >> shift);
   m_pc += 2;
   return opcode;
 }
@@ -724,9 +466,23 @@ void Sh2::prefetch(uint32_t address)
     return;
   }
   const uint32_t aligned = address & ~3u;
-  m_fetch_data = read32(aligned, false, true);
+  m_fetch_data = m_cache.read32(aligned, true);
+  m_stall_cycles += m_cache.take_wait_states();
   m_fetch_address = aligned;
   m_fetch_valid = !m_address_error;
+}
+
+Sh2::FetchAheadState *Sh2::prefetch_slot(uint32_t aligned)
+{
+  if (m_fetch_ahead[0].valid && m_fetch_ahead[0].address == aligned)
+    return nullptr;
+  if (m_fetch_ahead[1].valid && m_fetch_ahead[1].address == aligned)
+    return nullptr;
+  if (!m_fetch_ahead[0].valid)
+    return &m_fetch_ahead[0];
+  if (!m_fetch_ahead[1].valid)
+    return &m_fetch_ahead[1];
+  return nullptr;
 }
 
 void Sh2::prefetch_ahead(uint32_t address)
@@ -734,17 +490,12 @@ void Sh2::prefetch_ahead(uint32_t address)
   if ((address & 1) != 0 || address >= 0xFFFFFE00)
     return;
   const uint32_t aligned = address & ~3u;
-  for (const auto &entry : m_fetch_ahead) {
-    if (entry.valid && entry.address == aligned)
-      return;
-  }
-  auto slot = std::find_if(m_fetch_ahead.begin(), m_fetch_ahead.end(),
-                           [](const auto &entry) { return !entry.valid; });
-  if (slot == m_fetch_ahead.end())
+  auto *slot = prefetch_slot(aligned);
+  if (!slot)
     return;
-  const uint32_t data = read32(aligned, false, true);
-  if (!m_address_error)
-    *slot = {1, aligned, data};
+  const uint32_t data = m_cache.read32(aligned, true);
+  m_stall_cycles += m_cache.take_wait_states();
+  *slot = {1, aligned, data};
 }
 
 void Sh2::clear_fetch_ahead()
@@ -757,7 +508,8 @@ void Sh2::discard_fetch(uint32_t address)
 {
   if ((address & 1) != 0 || address >= 0xFFFFFE00)
     return;
-  (void)read32(address & ~3u, false, true);
+  (void)m_cache.read32(address & ~3u, true);
+  m_stall_cycles += m_cache.take_wait_states();
 }
 
 void Sh2::branch(uint32_t target, bool link)
@@ -823,39 +575,39 @@ void Sh2::illegal()
   m_fault = Fault::IllegalOpcode;
 }
 
-Sh2::RetryState Sh2::retry_state() const
+[[gnu::noinline]] void Sh2::save_retry_state(RetryState &state) const
 {
-  return {m_r,
-          m_mach,
-          m_macl,
-          m_pr,
-          m_gbr,
-          m_vbr,
-          m_pc,
-          m_branch_target,
-          m_stall_cycles,
-          m_sr,
-          m_delay_slots,
-          m_pending_vector,
-          m_pending_level,
-          m_fault,
-          m_address_error,
-          m_load_destination,
-          m_load_register,
-          m_multiplier,
-          m_multiplier_gap,
-          m_fetch_valid,
-          m_fetch_address,
-          m_fetch_data,
-          m_write_buffer,
-          m_fetch_ahead,
-          m_write_fresh,
-          m_interrupt_block,
-          m_irl_delay,
-          m_bsc.save()};
+  state.r = m_r;
+  state.mach = m_mach;
+  state.macl = m_macl;
+  state.pr = m_pr;
+  state.gbr = m_gbr;
+  state.vbr = m_vbr;
+  state.pc = m_pc;
+  state.branch_target = m_branch_target;
+  state.stall_cycles = m_stall_cycles;
+  state.sr = m_sr;
+  state.delay_slots = m_delay_slots;
+  state.pending_vector = m_pending_vector;
+  state.pending_level = m_pending_level;
+  state.fault = m_fault;
+  state.address_error = m_address_error;
+  state.load_destination = m_load_destination;
+  state.load_register = m_load_register;
+  state.multiplier = m_multiplier;
+  state.multiplier_gap = m_multiplier_gap;
+  state.fetch_valid = m_fetch_valid;
+  state.fetch_address = m_fetch_address;
+  state.fetch_data = m_fetch_data;
+  state.fetch_ahead = m_fetch_ahead;
+  state.write_buffer = m_write_buffer;
+  state.write_fresh = m_write_fresh;
+  state.interrupt_block = m_interrupt_block;
+  state.irl_delay = m_irl_delay;
+  state.bsc_access = m_bsc.save_access();
 }
 
-void Sh2::restore_retry_state(const RetryState &state)
+[[gnu::noinline]] void Sh2::restore_retry_state(const RetryState &state)
 {
   m_r = state.r;
   m_mach = state.mach;
@@ -884,21 +636,72 @@ void Sh2::restore_retry_state(const RetryState &state)
   m_write_fresh = state.write_fresh;
   m_interrupt_block = state.interrupt_block;
   m_irl_delay = state.irl_delay;
-  m_bsc.restore(state.bsc);
+  if (m_bsc_retry_full_saved) [[unlikely]]
+    m_bsc.restore(m_bsc_retry_full);
+  else
+    m_bsc.restore_access(state.bsc_access);
+}
+
+bool Sh2::defer_gbr_load()
+{
+  // MOV.{B,W,L} @(disp,GBR),R0 at the start of a buffered longword.
+  // This alignment has one prefetch before the operand and none after it.
+  const uint32_t group = m_fetch_data >> 24;
+  if (group < 0xC4 || group > 0xC6 || !m_fetch_valid ||
+      m_pc != m_fetch_address || m_pc >= 0x20000000 || m_delay_slots ||
+      m_pending_level || m_fault != Fault::None || m_dmac.blocks_cpu())
+    return false;
+  const uint32_t size = 1u << (group - 0xC4);
+  const uint32_t address = m_gbr + ((m_fetch_data >> 16) & 0xFF) * size;
+  if ((address >> 29) != 1 || (address & (size - 1)) != 0)
+    return false;
+
+  // Retry rolls back the prefetch queue but keeps the cache effects.
+  // A queued word or full queue needs no fetch. Otherwise the cache must
+  // handle a hit, or let the interpreter issue the fetch on the bus first.
+  const uint32_t next = m_pc + 4;
+  if (prefetch_slot(next))
+    return m_cache.defer_read_after_prefetch(next, address, size);
+  return m_bus.defer_read(address, size);
 }
 
 uint32_t Sh2::step()
 {
+  if (m_wait_valid) {
+    if (m_pending_level == 0 && !m_dmac.blocks_cpu() &&
+        !m_bus.can_access(m_wait_addr, m_wait_write)) {
+      return advance_cycles(1);
+    }
+    m_wait_valid = false;
+  }
   (void)m_bus.take_access_wait();
   m_cpu_bus_wait = false;
-  const RetryState checkpoint = retry_state();
+  if (defer_gbr_load())
+    return advance_cycles(1);
+  m_cache_filled = false;
+  m_bsc_retry_full_saved = false;
+  m_bus_access_count = 0;
+  RetryState checkpoint;
+  save_retry_state(checkpoint);
   const uint32_t cycles = execute_step();
-  const bool bus_wait = m_bus.take_access_wait();
-  if (!m_cpu_bus_wait && !bus_wait)
-    return advance_cycles(cycles);
-  restore_retry_state(checkpoint);
-  m_cpu_bus_wait = false;
-  return advance_cycles(1);
+  const bool bus_wait =
+      m_bus_access_count != 0 ? m_bus.take_access_wait() : false;
+  if (m_cpu_bus_wait || bus_wait) [[unlikely]] {
+    const bool can_cache_wait =
+        bus_wait && !m_cpu_bus_wait && !m_cache_filled &&
+        m_bus_access_count == 1 && m_last_bus_addr >= 0x20000000 &&
+        checkpoint.delay_slots == 0 && checkpoint.pending_level == 0 &&
+        checkpoint.fault == Fault::None && !m_dmac.blocks_cpu();
+    restore_retry_state(checkpoint);
+    m_cpu_bus_wait = false;
+    if (can_cache_wait) {
+      m_wait_valid = true;
+      m_wait_addr = m_last_bus_addr;
+      m_wait_write = m_last_bus_write;
+    }
+    return advance_cycles(1);
+  }
+  return advance_cycles(cycles);
 }
 
 uint32_t Sh2::execute_step()
@@ -926,14 +729,15 @@ uint32_t Sh2::execute_step()
   const bool was_delayed = m_delay_slots != 0;
   const uint32_t delayed_target = m_branch_target;
   const uint16_t op = fetch16();
-  if (was_delayed && rewrites_pc(op)) {
+  const OpcodeInfo &info = kOpcodeInfo[op];
+  if (was_delayed && info.rewrites_pc) {
     const uint32_t exception_cycles = enter_exception(6, delayed_target, 0);
     return m_stall_cycles + exception_cycles;
   }
   if (was_delayed)
     prefetch(delayed_target);
   const uint32_t instruction_pc = m_pc - 2;
-  const uint8_t accesses = memory_accesses(op);
+  const uint8_t accesses = info.memory_accesses;
   if (!was_delayed && accesses != 0)
     prefetch_ahead(instruction_pc + ((instruction_pc & 2) != 0 ? 2 : 4));
   const uint32_t n = (op >> 8) & 0xF;
@@ -1566,39 +1370,41 @@ uint32_t Sh2::execute_step()
     }
   }
   const uint32_t next_fetch = was_delayed ? delayed_target : instruction_pc;
-  if (!m_address_error && accesses != 0 && (next_fetch & 2) != 0)
+  if (!m_address_error && ((accesses != 0) & ((next_fetch & 2) != 0)))
     prefetch_ahead(was_delayed ? delayed_target + 2 : instruction_pc + 6);
   uint32_t contention =
       m_address_error || accesses == 0 ? 0 : accesses - ((next_fetch & 2) == 0);
   const bool load_use =
-      load_use_conflict(op, m_load_destination, m_load_register);
+      load_use_conflict(op, info.load_use_regs, m_load_destination,
+                    m_load_register);
   if (load_use && contention == 0)
     contention = 1;
   else if (load_use)
     contention--;
   if (!m_address_error)
-    contention += multiplier_penalty(m_multiplier, op, m_multiplier_gap);
+    contention += multiplier_penalty(m_multiplier, info.multiplier,
+                        info.accesses_multiplier, m_multiplier_gap);
   cycles += contention;
-  m_load_destination =
-      m_address_error ? LoadNone : loaded_destination(op, m_load_register);
-  if (!m_address_error && disables_interrupts(op))
-    m_interrupt_block = true;
   if (m_address_error) {
+    m_load_destination = LoadNone;
     m_multiplier = MultiplyNone;
     m_multiplier_gap = 0;
-  } else if (const uint8_t current = multiplier(op)) {
-    m_multiplier = current;
+    discard_fetch(m_pc);
+    const uint32_t exception_cycles = enter_exception(9, m_pc, 0);
+    return cycles + m_stall_cycles + exception_cycles;
+  }
+  m_load_destination = info.load_destination;
+  m_load_register = info.load_register;
+  if (info.disables_interrupts)
+    m_interrupt_block = true;
+  if (info.multiplier != MultiplyNone) {
+    m_multiplier = info.multiplier;
     m_multiplier_gap = 0;
-  } else if (accesses_multiplier(op)) {
+  } else if (info.accesses_multiplier) {
     m_multiplier = MultiplyNone;
     m_multiplier_gap = 0;
   } else if (m_multiplier != MultiplyNone && m_multiplier_gap < 15) {
     m_multiplier_gap++;
-  }
-  if (m_address_error) {
-    discard_fetch(m_pc);
-    const uint32_t exception_cycles = enter_exception(9, m_pc, 0);
-    return cycles + m_stall_cycles + exception_cycles;
   }
   return cycles + m_stall_cycles;
 }

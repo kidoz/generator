@@ -40,12 +40,46 @@ public:
   void set_dreq(size_t channel, bool asserted);
   void set_module_request(size_t channel, bool asserted);
   void set_nmi();
-  void advance(uint32_t cycles);
-  bool blocks_cpu() const;
+  void advance(uint32_t cycles)
+  {
+    if (!m_any_work) [[likely]] {
+      m_cycle_credit = 0;
+      return;
+    }
+    advance_active(cycles);
+  }
+  bool any_work() const
+  {
+    return m_any_work;
+  }
+  bool blocks_cpu() const
+  {
+    const auto blocks = [](const Channel &channel) {
+      return channel.active &&
+             ((channel.chcr & 0x10) || channel.unit_cycles <= 1);
+    };
+    return blocks(m_channels[0]) || blocks(m_channels[1]);
+  }
 
-  bool completion_pending(size_t channel) const;
-  bool take_address_error();
-  uint8_t vector(size_t channel) const;
+  bool completion_pending(size_t channel) const
+  {
+    return (m_channels[channel].chcr & 6) == 6;
+  }
+  bool address_error_pending() const
+  {
+    return m_address_error_pending;
+  }
+  bool take_address_error()
+  {
+    if (!m_address_error_pending) [[likely]]
+      return false;
+    m_address_error_pending = false;
+    return true;
+  }
+  uint8_t vector(size_t channel) const
+  {
+    return m_channels[channel].vcr & 0x7F;
+  }
   SavedState save() const
   {
     SavedState state;
@@ -87,6 +121,7 @@ public:
     m_edge_pending[1] = state.edge_pending[1];
     m_module_pending[0] = state.module_pending[0];
     m_module_pending[1] = state.module_pending[1];
+    update_work_flag();
   }
 
 private:
@@ -101,8 +136,32 @@ private:
     bool read_te = false;
   };
 
-  bool ready(const Channel &channel) const;
-  bool external_ready(size_t index) const;
+  bool external_ready(size_t index) const
+  {
+    const Channel &channel = m_channels[index];
+    if (m_drcr[index] != 0)
+      return m_drcr[index] <= 2 && m_module_pending[index];
+    if (channel.chcr & 0x40)
+      return m_edge_pending[index];
+    return m_dreq_level[index] == ((channel.chcr & 0x20) != 0);
+  }
+  bool ready(const Channel &channel, size_t index) const
+  {
+    if (channel.active || (channel.chcr & 3) != 1 || (m_dmaor & 7) != 1)
+      return false;
+    if ((channel.chcr & 8) && ((channel.chcr & 0x200) || m_drcr[index] != 0 ||
+                               ((channel.chcr >> 10) & 3) == 3))
+      return false;
+    if (channel.chcr & 0x200)
+      return true;
+    return external_ready(index);
+  }
+  void update_work_flag()
+  {
+    m_any_work = m_channels[0].active || m_channels[1].active ||
+                 ready(m_channels[0], 0) || ready(m_channels[1], 1);
+  }
+  [[gnu::noinline]] void advance_active(uint32_t cycles);
   bool transfer(Channel &channel);
   void advance_channel(Channel &channel, uint32_t &credits);
   uint32_t adjusted(uint32_t address, uint32_t mode, uint32_t width) const;
@@ -117,6 +176,7 @@ private:
   bool m_edge_pending[2]{};
   bool m_module_pending[2]{};
   bool m_address_error_pending = false;
+  bool m_any_work = false;
 };
 
 }  // namespace generator

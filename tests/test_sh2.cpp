@@ -5,13 +5,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <utility>
 #include <vector>
 
 using namespace generator;
 
 namespace {
 
-class FlatBus final : public Sh2BusInterface {
+class FlatBus : public Sh2BusInterface {
 public:
   std::array<uint8_t, 0x10000> memory{};
   struct DackEvent {
@@ -190,6 +191,152 @@ TEST_CASE("SH-2 immediate and register ALU instructions execute", "[sh2]")
   CHECK(cpu.r(3) == 4);
   CHECK(cpu.r(4) == 4);
   CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 denied GBR loads track each retry up to the bus grant",
+          "[sh2][retry]")
+{
+  class PollBus final : public FlatBus {
+  public:
+    uint32_t operand = 0x20003518;
+    bool shortcut = false;
+    bool blocked = true;
+    bool waiting = false;
+    unsigned requests = 0;
+    unsigned deferred = 0;
+
+    bool defer_read(uint32_t address, uint32_t size) override
+    {
+      if (!shortcut || !blocked || address != operand)
+        return false;
+      if (size == 4)
+        read32_addresses.push_back(address);
+      ++deferred;
+      ++requests;
+      return true;
+    }
+    // FlatBus composes every read width from byte reads. Record the request
+    // on its first byte, returning the same wait latch as the adapter bus.
+    uint8_t read8(uint32_t address) override
+    {
+      if (address == operand) {
+        ++requests;
+        if (blocked)
+          waiting = true;
+      }
+      return FlatBus::read8(address);
+    }
+    bool take_access_wait() override
+    {
+      return std::exchange(waiting, false);
+    }
+  };
+
+  PollBus fast_bus, reference_bus;
+  fast_bus.shortcut = true;
+  Sh2 fast(fast_bus), reference(reference_bus);
+  auto state = reference.save();
+  state.pc = 0x12c;
+  state.r[15] = 0x8000;
+  state.gbr = fast_bus.operand - 6;
+  state.fetch_valid = 1;
+  state.fetch_address = state.pc;
+  state.fetch_data = 0xc5030009;  // MOV.W @(3,GBR),R0 then NOP
+  state.cache.ccr = 1;
+  bool interrupt = false;
+  uint32_t expected_value = 0xffff8765;
+  SECTION("the prefetch crosses into an empty cache line")
+  {
+    state.write_buffer = 2;
+  }
+  SECTION("the cached prefetch updates LRU")
+  {
+    auto &entry = state.cache.entries[1][0x13];
+    entry.valid = true;
+    entry.lru = 0x3f;
+  }
+  SECTION("a queued prefetch permits a byte load with the cache disabled")
+  {
+    state.cache.ccr = 0;
+    state.fetch_ahead[1] = {1, state.pc + 4, 0x00090009};
+    state.fetch_data = 0xc4070009;
+    state.gbr = fast_bus.operand - 7;
+    expected_value = 0xffffff87;
+  }
+  SECTION("a full fetch queue permits a longword load without fetching")
+  {
+    state.cache.ccr = 0;
+    state.fetch_ahead = {{{1, 0x140, 0}, {1, 0x144, 0}}};
+    state.fetch_data = 0xc6020009;
+    state.gbr = fast_bus.operand - 8;
+    expected_value = 0x87654321;
+  }
+  SECTION("an interrupt preempts the waiting load")
+  {
+    interrupt = true;
+  }
+  SECTION("burst DMA owns the bus during the first retry")
+  {
+    state.fetch_ahead[0] = {1, state.pc + 4, 0x00090009};
+    auto &channel = state.dmac.channels[0];
+    channel.sar = 0x400;
+    channel.dar = 0x500;
+    channel.tcr = 1;
+    channel.chcr = 0x5a15;
+    channel.unit_cycles = 0;
+    channel.active = true;
+    state.dmac.dmaor = 1;
+  }
+
+  for (auto *bus : {&fast_bus, &reference_bus}) {
+    put32(*bus, bus->operand, 0x87654321);
+    put32(*bus, 0x40 * 4, 0x600);
+    put32(*bus, 0x400, 0x12345678);
+  }
+  fast.restore(state);
+  reference.restore(state);
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    CAPTURE(attempt);
+    fast_bus.blocked = reference_bus.blocked = interrupt || attempt < 4;
+    if (interrupt && attempt == 4) {
+      REQUIRE(fast.request_interrupt(0x40, 6));
+      REQUIRE(reference.request_interrupt(0x40, 6));
+    }
+    const auto cycles = reference.step();
+    REQUIRE(fast.step() == cycles);
+    const auto a = fast.save();
+    const auto b = reference.save();
+    CHECK(a.pc == b.pc);
+    CHECK(a.r == b.r);
+    CHECK(a.write_buffer == b.write_buffer);
+    CHECK(a.frt.clock_accumulator == b.frt.clock_accumulator);
+    CHECK(a.bsc.access_gap == b.bsc.access_gap);
+    CHECK(a.dmac.channels[0].tcr == b.dmac.channels[0].tcr);
+    CHECK(fast_bus.memory == reference_bus.memory);
+    CHECK(fast_bus.read32_addresses == reference_bus.read32_addresses);
+    CHECK(fast_bus.requests == reference_bus.requests);
+    for (size_t i = 0; i < a.fetch_ahead.size(); ++i) {
+      CHECK(a.fetch_ahead[i].valid == b.fetch_ahead[i].valid);
+      CHECK(a.fetch_ahead[i].address == b.fetch_ahead[i].address);
+      CHECK(a.fetch_ahead[i].data == b.fetch_ahead[i].data);
+    }
+    for (size_t way = 0; way < 4; ++way) {
+      const auto &actual = a.cache.entries[way][0x13];
+      const auto &expected = b.cache.entries[way][0x13];
+      CHECK(actual.lru == expected.lru);
+      CHECK(actual.valid == expected.valid);
+      CHECK(actual.data == expected.data);
+    }
+    if (attempt < 4) {
+      CHECK(cycles == 1);
+      CHECK(a.pc == state.pc);
+      CHECK(a.r[0] == 0);
+    }
+  }
+  REQUIRE(fast_bus.deferred > 0);
+  CHECK(fast.pc() == (interrupt ? 0x600 : state.pc + 2));
+  if (!interrupt)
+    CHECK(fast.r(0) == expected_value);
 }
 
 TEST_CASE("SH-2 reset loads the program counter before the stack pointer",

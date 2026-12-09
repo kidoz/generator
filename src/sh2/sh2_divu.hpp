@@ -25,7 +25,17 @@ public:
   uint32_t read32(uint32_t address) const;
   void write16(uint32_t address, uint16_t value);
   void write32(uint32_t address, uint32_t value);
-  void advance(uint32_t cycles);
+  void advance(uint32_t cycles)
+  {
+    if (m_remaining_cycles == 0) [[likely]]
+      return;
+    if (cycles < m_remaining_cycles) {
+      m_remaining_cycles -= cycles;
+      return;
+    }
+    m_remaining_cycles = 0;
+    finish();
+  }
 
   bool busy() const
   {

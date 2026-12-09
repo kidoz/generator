@@ -115,16 +115,4 @@ void Sh2Divu::finish()
     m_dvcr |= 1;
 }
 
-void Sh2Divu::advance(uint32_t cycles)
-{
-  if (cycles < m_remaining_cycles) {
-    m_remaining_cycles -= cycles;
-    return;
-  }
-  if (m_remaining_cycles != 0) {
-    m_remaining_cycles = 0;
-    finish();
-  }
-}
-
 }  // namespace generator

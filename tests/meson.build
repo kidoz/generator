@@ -259,6 +259,29 @@ test('sh2_core', test_sh2,
   suite: 'catch2'
 )
 
+# SH-2 cached block executor against the interpreter: every opcode,
+# random programs, and block invalidation.
+test_sh2_block = executable('test_sh2_block',
+  'test_sh2_block.cpp',
+  include_directories: [machine_test_inc],
+  dependencies: [catch2_dep, core_dep, z80f_dep],
+  override_options: ['cpp_std=c++23'],
+  build_by_default: false
+)
+
+test('sh2_block', test_sh2_block,
+  timeout: 60,
+  suite: 'catch2'
+)
+
+# The opcode sweeps of the same binary, run on their own so they can run
+# in parallel with the rest.
+test('sh2_block_opcodes', test_sh2_block,
+  args: ['[opcodes]'],
+  timeout: 60,
+  suite: 'catch2'
+)
+
 # 32X adapter buses and synthetic one-SH-2 boot/media integration.
 test_x32 = executable('test_x32',
   'test_x32.cpp',

@@ -22,18 +22,38 @@ void Sh2Bsc::reset()
   m_last_read = 0;
   m_access_gap = 2;
   m_self_refresh_release = 0;
+  m_deferred = 0;
+  recompute_next_event();
+  update_wait_adjustments();
 }
 
-uint8_t Sh2Bsc::address_area(uint32_t address)
+void Sh2Bsc::update_wait_adjustments()
 {
-  address &= 0xDFFFFFFF;
-  return address < 0x08000000 ? (address >> 25) & 3 : 4;
+  const uint8_t memory = m_bcr1 & 7;
+  for (uint8_t area = 0; area < 4; area++) {
+    const bool sdram = (area == 2 && (memory == 4 || memory == 5)) ||
+                       (area == 3 && (memory == 1 || memory == 5));
+    const bool dram = area == 3 && (memory == 2 || memory == 3);
+    const uint8_t selection = (m_wcr >> (area * 2)) & 3;
+    int32_t programmed = 0;
+    int32_t baseline = 0;
+    if (sdram) {
+      programmed = selection;
+      baseline = 3;
+    } else if (dram) {
+      programmed = std::min<uint8_t>(selection, 2);
+      baseline = 2;
+    } else {
+      const uint8_t shift = area == 0 ? 4 : area == 1 ? 6 : 8;
+      programmed = selection == 3 ? 3 + ((m_bcr1 >> shift) & 3) : selection;
+      baseline = 6;
+    }
+    m_area_wait_adj[area] = static_cast<int8_t>(programmed - baseline);
+  }
 }
 
-bool Sh2Bsc::self_refresh_blocks(uint32_t address) const
+bool Sh2Bsc::self_refresh_blocks_slow(uint32_t address) const
 {
-  if (!self_refresh_active() && m_self_refresh_release == 0)
-    return false;
   const uint8_t area = address_area(address);
   const uint8_t memory = m_bcr1 & 7;
   return (area == 2 && (memory == 4 || memory == 5)) ||
@@ -51,61 +71,9 @@ uint8_t Sh2Bsc::self_refresh_release_delay() const
   return 0;
 }
 
-uint32_t Sh2Bsc::access_wait_states(uint32_t address, bool write,
-                                    uint32_t base) const
-{
-  const uint8_t area = address_area(address);
-  if (area == 4)
-    return base;
-
-  const uint8_t memory = m_bcr1 & 7;
-  const bool sdram = (area == 2 && (memory == 4 || memory == 5)) ||
-                     (area == 3 && (memory == 1 || memory == 5));
-  const bool dram = area == 3 && (memory == 2 || memory == 3);
-  const uint8_t selection = (m_wcr >> (area * 2)) & 3;
-  uint32_t programmed = 0;
-  uint32_t baseline = 0;
-  if (sdram) {
-    programmed = selection;
-    baseline = 3;
-  } else if (dram) {
-    programmed = std::min<uint8_t>(selection, 2);
-    baseline = 2;
-  } else {
-    const uint8_t shift = area == 0 ? 4 : area == 1 ? 6 : 8;
-    programmed = selection == 3 ? 3 + ((m_bcr1 >> shift) & 3) : selection;
-    baseline = 6;
-  }
-
-  const auto idle = [&](bool reset_settings) {
-    if (m_last_area == 4 || m_last_read == 0 || (!write && area == m_last_area))
-      return uint32_t{0};
-    uint32_t cycles = 2;
-    if (!reset_settings) {
-      cycles = (m_wcr >> (8 + m_last_area * 2)) & 3;
-      cycles = std::min(cycles, uint32_t{2});
-      if (write && cycles == 0)
-        cycles = 1;
-    }
-    return cycles > m_access_gap ? cycles - m_access_gap : uint32_t{0};
-  };
-  const int64_t adjustment =
-      int64_t(programmed) - baseline + idle(false) - idle(true);
-  return uint32_t(std::max(int64_t{0}, int64_t(base) + adjustment));
-}
-
-void Sh2Bsc::record_access(uint32_t address, bool write)
-{
-  const uint8_t area = address_area(address);
-  if (area == 4)
-    return;
-  m_last_area = area;
-  m_last_read = write ? 0 : 1;
-  m_access_gap = 0;
-}
-
 uint16_t Sh2Bsc::read16(uint32_t address)
 {
+  flush();
   switch (address) {
   case 0xFFFFFFE2:
     return m_bcr1;
@@ -136,15 +104,18 @@ uint32_t Sh2Bsc::read32(uint32_t address)
 
 void Sh2Bsc::write16(uint32_t address, uint16_t value)
 {
+  flush();
   switch (address) {
   case 0xFFFFFFE2:
     m_bcr1 = (m_bcr1 & 0x8000) | (value & 0x1FF7);
+    update_wait_adjustments();
     break;
   case 0xFFFFFFE6:
     m_bcr2 = value & 0x00FC;
     break;
   case 0xFFFFFFEA:
     m_wcr = value;
+    update_wait_adjustments();
     break;
   case 0xFFFFFFEE: {
     const bool was_active = self_refresh_active();
@@ -170,12 +141,34 @@ void Sh2Bsc::write16(uint32_t address, uint16_t value)
   default:
     break;
   }
+  recompute_next_event();
 }
 
 void Sh2Bsc::write32(uint32_t address, uint32_t value)
 {
   if ((value >> 16) == 0xA55A)
     write16(address + 2, value);
+}
+
+void Sh2Bsc::recompute_next_event()
+{
+  if (m_self_refresh_release != 0) {
+    m_next_event = 1;
+    return;
+  }
+  const uint32_t sel = (m_rtcsr >> 3) & 7;
+  if (sel == 0) {
+    m_next_event = 0x7FFFFFFFu;
+    return;
+  }
+  static constexpr std::array<uint8_t, 8> shifts{0, 2, 4, 6, 8, 10, 11, 12};
+  const uint32_t shift = shifts[sel];
+  const uint8_t dist = static_cast<uint8_t>(m_rtcor - m_rtcnt);
+  const uint32_t event_ticks = dist == 0 ? 1u : dist;
+  const uint64_t cycles =
+      (static_cast<uint64_t>(event_ticks) << shift) - m_clock_accumulator;
+  m_next_event =
+      cycles > 0x7FFFFFFFu ? 0x7FFFFFFFu : static_cast<uint32_t>(cycles);
 }
 
 void Sh2Bsc::compare_match()
@@ -197,22 +190,42 @@ void Sh2Bsc::tick()
     compare_match();
 }
 
-void Sh2Bsc::advance(uint32_t cycles)
+void Sh2Bsc::flush()
 {
-  m_self_refresh_release -= std::min<uint32_t>(m_self_refresh_release, cycles);
-  m_access_gap = std::min<uint32_t>(2, m_access_gap + cycles);
-  static constexpr std::array<uint16_t, 8> dividers{0,   4,    16,   64,
-                                                    256, 1024, 2048, 4096};
-  const uint16_t divider = dividers[(m_rtcsr >> 3) & 7];
-  if (divider == 0) {
+  const uint32_t cycles = m_deferred;
+  m_deferred = 0;
+  if (m_self_refresh_release != 0) {
+    m_self_refresh_release = static_cast<uint8_t>(
+        m_self_refresh_release -
+        std::min<uint32_t>(m_self_refresh_release, cycles));
+  }
+  const uint32_t sel = (m_rtcsr >> 3) & 7;
+  if (sel == 0) {
     m_clock_accumulator = 0;
+    recompute_next_event();
     return;
   }
-  m_clock_accumulator += cycles;
-  while (m_clock_accumulator >= divider) {
-    m_clock_accumulator -= divider;
-    tick();
+  if (cycles == 0)
+    return;
+  static constexpr std::array<uint8_t, 8> shifts{0, 2, 4, 6, 8, 10, 11, 12};
+  const uint32_t shift = shifts[sel];
+  const uint32_t sum = m_clock_accumulator + cycles;
+  uint32_t ticks = sum >> shift;
+  m_clock_accumulator = static_cast<uint16_t>(sum & ((1u << shift) - 1u));
+  if (ticks != 0) {
+    const uint8_t dist = static_cast<uint8_t>(m_rtcor - m_rtcnt);
+    if (ticks < dist) {
+      m_rtcnt = static_cast<uint8_t>(m_rtcnt + ticks);
+    } else {
+      if (dist > 1) {
+        m_rtcnt = static_cast<uint8_t>(m_rtcnt + dist - 1);
+        ticks -= dist - 1;
+      }
+      while (ticks-- != 0)
+        tick();
+    }
   }
+  recompute_next_event();
 }
 
 bool Sh2Bsc::take_refresh_request()

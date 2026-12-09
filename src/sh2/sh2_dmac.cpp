@@ -38,6 +38,7 @@ void Sh2Dmac::reset()
   m_module_pending[0] = false;
   m_module_pending[1] = false;
   m_address_error_pending = false;
+  m_any_work = false;
 }
 
 uint8_t Sh2Dmac::read8(uint32_t address)
@@ -86,6 +87,7 @@ void Sh2Dmac::write8(uint32_t address, uint8_t value)
     m_drcr[0] = value & 3;
   else if (address == 0xFFFFFE72)
     m_drcr[1] = value & 3;
+  update_work_flag();
 }
 
 void Sh2Dmac::write32(uint32_t address, uint32_t value)
@@ -116,6 +118,7 @@ void Sh2Dmac::write32(uint32_t address, uint32_t value)
     channel.chcr = (channel.chcr & 2) | (value & 0xFFFD);
     if (!(value & 1))
       channel.active = false;
+    update_work_flag();
     break;
   case 0xFFFFFFA0:
   case 0xFFFFFFA8:
@@ -127,34 +130,11 @@ void Sh2Dmac::write32(uint32_t address, uint32_t value)
       m_channels[0].active = false;
       m_channels[1].active = false;
     }
+    update_work_flag();
     break;
   default:
     break;
   }
-}
-
-bool Sh2Dmac::external_ready(size_t index) const
-{
-  const Channel &channel = m_channels[index];
-  if (m_drcr[index] != 0)
-    return m_drcr[index] <= 2 && m_module_pending[index];
-  if (channel.chcr & 0x40)
-    return m_edge_pending[index];
-  return m_dreq_level[index] == ((channel.chcr & 0x20) != 0);
-}
-
-bool Sh2Dmac::ready(const Channel &channel) const
-{
-  if (channel.active || (channel.chcr & 3) != 1 || !(m_dmaor & 1) ||
-      (m_dmaor & 6))
-    return false;
-  const size_t index = &channel == &m_channels[1] ? 1 : 0;
-  if ((channel.chcr & 8) && ((channel.chcr & 0x200) || m_drcr[index] != 0 ||
-                             ((channel.chcr >> 10) & 3) == 3))
-    return false;
-  if (channel.chcr & 0x200)
-    return true;
-  return external_ready(index);
 }
 
 void Sh2Dmac::set_dreq(size_t channel, bool asserted)
@@ -162,24 +142,30 @@ void Sh2Dmac::set_dreq(size_t channel, bool asserted)
   if (channel > 1)
     return;
   const bool previous = m_dreq_level[channel];
+  if (asserted == previous) [[likely]]
+    return;
   m_dreq_level[channel] = asserted;
   const uint32_t chcr = m_channels[channel].chcr;
-  if (!(chcr & 0x40))
-    return;
-  const bool rising = asserted && !previous;
-  const bool falling = !asserted && previous;
-  m_edge_pending[channel] |= (chcr & 0x20) ? rising : falling;
+  if (chcr & 0x40) {
+    const bool rising = asserted && !previous;
+    const bool falling = !asserted && previous;
+    m_edge_pending[channel] |= (chcr & 0x20) ? rising : falling;
+  }
+  update_work_flag();
 }
 
 void Sh2Dmac::set_module_request(size_t channel, bool asserted)
 {
-  if (channel <= 1)
+  if (channel <= 1 && m_module_pending[channel] != asserted) {
     m_module_pending[channel] = asserted;
+    update_work_flag();
+  }
 }
 
 void Sh2Dmac::set_nmi()
 {
   m_dmaor |= 2;
+  update_work_flag();
 }
 
 uint32_t Sh2Dmac::adjusted(uint32_t address, uint32_t mode,
@@ -351,16 +337,7 @@ void Sh2Dmac::advance_channel(Channel &channel, uint32_t &credits)
   }
 }
 
-bool Sh2Dmac::blocks_cpu() const
-{
-  const auto blocks = [](const Channel &channel) {
-    return channel.active &&
-           ((channel.chcr & 0x10) || channel.unit_cycles <= 1);
-  };
-  return blocks(m_channels[0]) || blocks(m_channels[1]);
-}
-
-void Sh2Dmac::advance(uint32_t cycles)
+void Sh2Dmac::advance_active(uint32_t cycles)
 {
   m_cycle_credit += cycles;
   while (m_cycle_credit != 0) {
@@ -368,9 +345,9 @@ void Sh2Dmac::advance(uint32_t cycles)
     const size_t first = round_robin ? m_next_channel : 0;
     const size_t second = 1 - first;
     Channel *selected = nullptr;
-    if (ready(m_channels[first]))
+    if (ready(m_channels[first], first))
       selected = &m_channels[first];
-    else if (ready(m_channels[second]))
+    else if (ready(m_channels[second], second))
       selected = &m_channels[second];
     else if (m_channels[first].active)
       selected = &m_channels[first];
@@ -398,23 +375,7 @@ void Sh2Dmac::advance(uint32_t cycles)
     if (round_robin)
       m_next_channel = 1 - selected_index;
   }
-}
-
-bool Sh2Dmac::take_address_error()
-{
-  const bool pending = m_address_error_pending;
-  m_address_error_pending = false;
-  return pending;
-}
-
-bool Sh2Dmac::completion_pending(size_t channel) const
-{
-  return (m_channels[channel].chcr & 6) == 6;
-}
-
-uint8_t Sh2Dmac::vector(size_t channel) const
-{
-  return m_channels[channel].vcr & 0x7F;
+  update_work_flag();
 }
 
 }  // namespace generator

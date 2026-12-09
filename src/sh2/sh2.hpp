@@ -4,7 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
+#include "sh2_block.hpp"
 #include "sh2_cache.hpp"
 #include "sh2_bsc.hpp"
 #include "sh2_divu.hpp"
@@ -30,6 +32,12 @@ public:
   virtual bool can_access(uint32_t, bool) const
   {
     return true;
+  }
+  // Return true after issuing a denied CPU read request. On false the
+  // ordinary read will follow and must see the original bus state.
+  virtual bool defer_read(uint32_t, uint32_t)
+  {
+    return false;
   }
   virtual bool take_access_wait()
   {
@@ -95,6 +103,26 @@ public:
   explicit Sh2(Sh2BusInterface &bus);
   void reset();
   uint32_t step();
+  uint32_t run_block_burst(uint32_t budget);
+  bool dmac_active() const
+  {
+    return m_dmac.any_work();
+  }
+  bool can_block_burst() const
+  {
+    const bool blocked =
+        m_wait_valid | (m_pending_level != 0) | (m_fault != Fault::None) |
+        !m_cache.enabled() | (m_pc >= 0x20000000u) | m_dmac.any_work() |
+        m_divu.busy() | (m_intc.irl_level() != 0) | (m_delay_slots != 0);
+    if (blocked)
+      return false;
+    const auto &b =
+        m_block_cache->slots[(m_pc >> 1) & (Sh2BlockCache::kSlots - 1)];
+    if (b.start_pc == m_pc && b.op_count == 0 && b.num_lines != 0 &&
+        m_cache.line_gen(b.line_idx[0], b.line_way[0]) == b.line_gen[0])
+      return false;
+    return true;
+  }
   bool request_interrupt(uint8_t vector, uint8_t level);
   void request_nmi();
   uint32_t access_wait_states(uint32_t address, bool write, uint32_t base) const
@@ -325,11 +353,14 @@ private:
     bool write_fresh = false;
     bool interrupt_block = false;
     uint8_t irl_delay = 0;
-    Sh2Bsc::SavedState bsc{};
+    Sh2Bsc::AccessState bsc_access{};
   };
 
-  RetryState retry_state() const;
+  void save_retry_state(RetryState &state) const;
   void restore_retry_state(const RetryState &state);
+  void dispatch_peripheral_interrupts();
+  bool defer_gbr_load();
+  FetchAheadState *prefetch_slot(uint32_t aligned);
   uint32_t execute_step();
   uint16_t fetch16();
   void prefetch(uint32_t address);
@@ -359,6 +390,7 @@ private:
   Sh2Cache m_cache;
   Sh2Bsc m_bsc;
   Sh2Dmac m_dmac;
+  std::unique_ptr<Sh2BlockCache> m_block_cache;
   Sh2Divu m_divu;
   Sh2Frt m_frt;
   Sh2Intc m_intc;
@@ -391,6 +423,15 @@ private:
   uint8_t m_irl_delay = 0;
   bool m_dmac_access = false;
   bool m_cpu_bus_wait = false;
+  bool m_wait_valid = false;
+  bool m_wait_write = false;
+  uint32_t m_wait_addr = 0;
+  uint32_t m_bus_access_count = 0;
+  uint32_t m_last_bus_addr = 0;
+  bool m_last_bus_write = false;
+  bool m_cache_filled = false;
+  bool m_bsc_retry_full_saved = false;
+  Sh2Bsc::SavedState m_bsc_retry_full{};
 };
 
 }  // namespace generator
