@@ -360,6 +360,12 @@ void Sh2::stall_divu()
 uint32_t Sh2::advance_cycles(uint32_t cycles)
 {
   m_stall_cycles = 0;
+  const uint8_t irl_level = m_intc.irl_level();
+  const bool new_irl_request = irl_level != 0 && m_irl_delay <= cycles &&
+                               irl_level > ((m_sr >> 4) & 0xF) &&
+                               irl_level > m_pending_level;
+  if (new_irl_request)
+    cycles += 2;
   m_frt.advance(cycles);
   m_bsc.advance(cycles);
   m_divu.advance(cycles);

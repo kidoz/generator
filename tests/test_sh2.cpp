@@ -3325,7 +3325,7 @@ TEST_CASE("SH-2 IRL pins use auto or external vectors while level asserted",
     CHECK(cpu.save().pending_level == 0);
     cpu.set_sr(0);
     put16(bus, cpu.pc(), 0x0009);
-    CHECK(cpu.step() == 1);
+    CHECK(cpu.step() == 3);
     CHECK(cpu.step() == 9);
     CHECK(cpu.pc() == 0x500);
     CHECK(cpu.sr() == 0xF0);
@@ -3336,7 +3336,7 @@ TEST_CASE("SH-2 IRL pins use auto or external vectors while level asserted",
     cpu.set_sr(0);
     cpu.set_irl_level(8, 0x55);
     put16(bus, cpu.pc(), 0x0009);
-    CHECK(cpu.step() == 1);
+    CHECK(cpu.step() == 3);
     CHECK(cpu.step() == 9);
     CHECK(cpu.pc() == 0x600);
     CHECK(cpu.sr() == 0x80);
@@ -3345,6 +3345,46 @@ TEST_CASE("SH-2 IRL pins use auto or external vectors while level asserted",
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
+
+TEST_CASE("SH-2 interrupt response reaches the first handler fetch", "[sh2]")
+{
+  auto bus = make_bus();
+  put16(bus, 0x100, 0x0009);
+  put16(bus, 0x500, 0x0009);
+  put32(bus, 0x102C, 0x500);
+  put32(bus, 0x1100, 0x500);
+  put32(bus, 0x110C, 0x500);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  configured.sr = 0;
+  configured.r[15] = 0x1000;
+  cpu.restore(configured);
+  uint32_t response = 0;
+  uint32_t minimum = 10;
+
+  SECTION("NMI")
+  {
+    cpu.request_nmi();
+  }
+  SECTION("peripheral module")
+  {
+    REQUIRE(cpu.request_interrupt(0x40, 4));
+  }
+  SECTION("IRL")
+  {
+    cpu.set_irl_level(8);
+    response += cpu.step();
+    minimum = 13;
+  }
+
+  response += cpu.step();
+  CHECK(cpu.pc() == 0x500);
+  response += cpu.step();
+  CHECK(response == minimum);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
 
 TEST_CASE("SH-2 IRL recognition follows synchronization-read latency", "[sh2]")
 {
@@ -3356,14 +3396,14 @@ TEST_CASE("SH-2 IRL recognition follows synchronization-read latency", "[sh2]")
   configured.vbr = 0x1000;
   configured.sr = 0;
 
-  SECTION("external read delays recognition for four following cycles")
+  SECTION("external read delays recognition for four following instructions")
   {
     cpu.restore(configured);
     peripheral_read32(cpu, bus, 0x300);
     cpu.set_irl_level(8);
     for (size_t i = 0; i < 4; i++) {
       put16(bus, cpu.pc(), 0x0009);
-      CHECK(cpu.step() == 1);
+      CHECK(cpu.step() == (i == 3 ? 3 : 1));
       CHECK(cpu.pc() != 0x500);
     }
     put16(bus, cpu.pc(), 0x0009);
@@ -3372,13 +3412,13 @@ TEST_CASE("SH-2 IRL recognition follows synchronization-read latency", "[sh2]")
     CHECK(cpu.sr() == 0x80);
   }
 
-  SECTION("on-chip read leaves one cycle before recognition")
+  SECTION("on-chip read leaves one instruction before recognition")
   {
     cpu.restore(configured);
     peripheral_read32(cpu, bus, 0xFFFFFF80);
     cpu.set_irl_level(8);
     put16(bus, cpu.pc(), 0x0009);
-    CHECK(cpu.step() == 1);
+    CHECK(cpu.step() == 3);
     CHECK(cpu.pc() != 0x500);
     put16(bus, cpu.pc(), 0x0009);
     CHECK(cpu.step() == 9);
