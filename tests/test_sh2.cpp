@@ -1638,6 +1638,72 @@ TEST_CASE("SH-2 interrupt entry waits for a delayed branch to complete",
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
+TEST_CASE("SH-2 32X external vectors support common-handler SR dispatch",
+          "[sh2]")
+{
+  auto bus = make_bus();
+  constexpr std::array<uint8_t, 5> levels{6, 8, 10, 12, 14};
+  for (const uint8_t level : levels) {
+    const uint8_t vector = 0x40 + level - 6;
+    put32(bus, 0x1000 + (uint32_t)vector * 4, 0x500);
+  }
+  put16(bus, 0x100, 0x0009);
+  put16(bus, 0x500, 0x0302);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  configured.sr = 0;
+
+  for (const uint8_t level : levels) {
+    CAPTURE(level);
+    cpu.restore(configured);
+    const uint8_t vector = 0x40 + level - 6;
+    REQUIRE(cpu.step() == 1);
+    REQUIRE(cpu.request_interrupt(vector, level));
+    CHECK(cpu.step() == 9);
+    CHECK(cpu.pc() == 0x500);
+    CHECK(cpu.sr() == (uint32_t)level << 4);
+    CHECK(cpu.step() == 1);
+    CHECK(cpu.r(3) == (uint32_t)level << 4);
+    CHECK(bus.read32(0x7FF8) == 0x102);
+    CHECK(bus.read32(0x7FFC) == 0);
+  }
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
+TEST_CASE("SH-2 32X FRT workaround retains TOCR toggles without interrupts",
+          "[sh2]")
+{
+  auto bus = make_bus();
+  Sh2 cpu(bus);
+  cpu.reset();
+  peripheral_write8(cpu, bus, 0xFFFFFE10, 0x01);
+  peripheral_write8(cpu, bus, 0xFFFFFE14, 0);
+  peripheral_write8(cpu, bus, 0xFFFFFE15, 2);
+  peripheral_write8(cpu, bus, 0xFFFFFE11, 0x01);
+  peripheral_write8(cpu, bus, 0xFFFFFE17, 0xE2);
+  peripheral_write8(cpu, bus, 0xFFFFFE16, 0);
+
+  peripheral_nops(cpu, bus, 160);
+  CHECK(cpu.save().frt.ocra == 2);
+  CHECK(cpu.save().frt.frc < 2);
+  CHECK((cpu.save().frt.ftcsr & 9) == 9);
+  CHECK(cpu.save().pending_level == 0);
+  peripheral_read8(cpu, bus, 0xFFFFFE17);
+  CHECK((uint8_t)cpu.r(2) == 0xE2);
+  peripheral_write8(cpu, bus, 0xFFFFFE17, 0xE0);
+  peripheral_read8(cpu, bus, 0xFFFFFE17);
+  CHECK((uint8_t)cpu.r(2) == 0xE0);
+  peripheral_write8(cpu, bus, 0xFFFFFE17, 0xE2);
+  peripheral_read8(cpu, bus, 0xFFFFFE17);
+  CHECK((uint8_t)cpu.r(2) == 0xE2);
+  peripheral_nops(cpu, bus, 160);
+  CHECK(cpu.save().frt.frc < 2);
+  CHECK(cpu.save().pending_level == 0);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
 TEST_CASE("SH-2 FRT registers count and report compare events", "[sh2]")
 {
   auto bus = make_bus();
