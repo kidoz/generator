@@ -1875,6 +1875,48 @@ TEST_CASE("SH-2 INTC dispatches a pending DIVU overflow after unmasking",
   CHECK(cpu.fault() == Sh2::Fault::None);
 }
 
+TEST_CASE("SH-2 INTC equal priorities follow default source order", "[sh2]")
+{
+  auto bus = make_bus();
+  put16(bus, 0x100, 0x0009);
+  put32(bus, 0x1140, 0x500);
+  put32(bus, 0x1180, 0x600);
+  put32(bus, 0x1184, 0x610);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  configured.sr = 0;
+  configured.intc.ipra = 0x5500;
+  configured.divu.dvcr = 3;
+  configured.divu.vcrdiv = 0x50;
+  configured.dmac.channels[0].chcr = 6;
+  configured.dmac.channels[0].vcr = 0x60;
+  configured.dmac.channels[1].chcr = 6;
+  configured.dmac.channels[1].vcr = 0x61;
+  uint8_t expected_vector = 0x50;
+  uint32_t expected_handler = 0x500;
+
+  SECTION("DIVU precedes both DMAC channels")
+  {
+  }
+  SECTION("DMAC0 precedes DMAC1")
+  {
+    configured.divu.dvcr = 0;
+    expected_vector = 0x60;
+    expected_handler = 0x600;
+  }
+
+  cpu.restore(configured);
+  CHECK(cpu.step() == 1);
+  REQUIRE(cpu.save().pending_vector == expected_vector);
+  CHECK(cpu.save().pending_level == 5);
+  CHECK(cpu.step() == 9);
+  CHECK(cpu.pc() == expected_handler);
+  CHECK(cpu.sr() == 0x50);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
 TEST_CASE("SH-2 INTC dispatches FRT compare interrupts through VCRC", "[sh2]")
 {
   auto bus = make_bus();

@@ -339,6 +339,8 @@ void Sh2::stall_divu()
 
 [[gnu::noinline]] void Sh2::dispatch_peripheral_interrupts()
 {
+  if (m_divu.overflow_interrupt_pending())
+    request_interrupt(m_divu.vector(), m_intc.divu_priority());
   if (m_dmac.completion_pending(0))
     request_interrupt(m_dmac.vector(0), m_intc.dmac_priority());
   if (m_dmac.completion_pending(1))
@@ -347,8 +349,6 @@ void Sh2::stall_divu()
     m_pending_vector = 10;
     m_pending_level = 17;
   }
-  if (m_divu.overflow_interrupt_pending())
-    request_interrupt(m_divu.vector(), m_intc.divu_priority());
   if (m_bsc.compare_interrupt_pending())
     request_interrupt(m_intc.bsc_compare_vector(), m_intc.bsc_priority());
   if (m_frt.compare_interrupt_pending())
