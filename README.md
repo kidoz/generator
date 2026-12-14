@@ -209,6 +209,9 @@ A failed write leaves the cartridge loaded so the caller can retry
 If an existing battery file cannot be read or has the wrong size, loading
 stops. Back up the file before repairing it or moving it aside.
 
+During a GTK netplay match, a failed input exchange freezes emulation.
+Open Netplay and disconnect or reconnect to resume.
+
 ## Features
 
 - **xBRZ Upscaling** - High-quality pixel art upscaling (2x, 3x, 4x)

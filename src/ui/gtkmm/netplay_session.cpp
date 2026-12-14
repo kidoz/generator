@@ -23,20 +23,17 @@ void generator::gtkui::NetplaySession::poll()
 #endif
 }
 
-void netplay_on_frame(generator::EmulatorCore &core)
+bool netplay_on_frame(generator::EmulatorCore &core)
 {
 #if !defined(NETPLAY)
   (void)core;
 #else
   std::lock_guard lock(generator::gtkui::NetplaySession::mutex());
-  if (netplay_get_state() == NETPLAY_DISCONNECTED) {
-    input_set_netplay_drive(false);
-    return;
-  }
-
+  if (netplay_sync_failed())
+    return false;
   if (netplay_get_state() != NETPLAY_IN_GAME) {
     input_set_netplay_drive(false);
-    return;
+    return true;
   }
 
   /* The emulation thread owns set_input for the duration of the match
@@ -62,7 +59,7 @@ void netplay_on_frame(generator::EmulatorCore &core)
 
   netplay_input_t players[8]{};
   if (netplay_sync_frame(&local, players, 8) != 0)
-    return;
+    return false;
 
   int count = netplay_player_count();
   if (count > 2)
@@ -73,4 +70,5 @@ void netplay_on_frame(generator::EmulatorCore &core)
                    pad.a, pad.b, pad.c, pad.x, pad.y, pad.z, pad.mode);
   }
 #endif
+  return true;
 }

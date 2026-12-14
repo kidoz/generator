@@ -94,8 +94,10 @@ void EmulatorThread::thread_loop()
         field_duration =
             generator::field_duration(g_emulator_core->video_mode() != 0);
 
-        if (netplay_on_frame)
-          netplay_on_frame(*g_emulator_core);
+        if (netplay_on_frame && !netplay_on_frame(*g_emulator_core)) {
+          last_field = Clock::now();
+          continue;
+        }
         g_emulator_core->run_frame();
         last_field = now;
 

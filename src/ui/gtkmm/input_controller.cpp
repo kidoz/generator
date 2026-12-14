@@ -78,7 +78,8 @@ void input_copy_local_pad(int player, unsigned int *out)
 
 void input_set_netplay_drive(bool on)
 {
-  g_netplay_drive.store(on, std::memory_order_relaxed);
+  if (g_netplay_drive.exchange(on) && !on)
+    publish_pads();
 }
 
 InputController::InputController()

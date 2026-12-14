@@ -22,6 +22,7 @@
 /* Internal state */
 static struct {
   bool initialized;
+  bool sync_failed;
   netplay_state_t state;
   netplay_config_t config;
   kaillera_client_t *client;
@@ -172,6 +173,7 @@ void netplay_disconnect(void)
 
   netplay_ctx.state = NETPLAY_DISCONNECTED;
   netplay_ctx.error_msg[0] = '\0';
+  netplay_ctx.sync_failed = false;
   {
     std::lock_guard<std::mutex> lock(g_games_mu);
     g_games.clear();
@@ -369,6 +371,11 @@ int netplay_request_gamelist(void)
   return 0;
 }
 
+bool netplay_sync_failed()
+{
+  return netplay_ctx.sync_failed;
+}
+
 int netplay_sync_frame(const netplay_input_t *local, netplay_input_t *players,
                        int max_players)
 {
@@ -386,6 +393,7 @@ int netplay_sync_frame(const netplay_input_t *local, netplay_input_t *players,
     snprintf(netplay_ctx.error_msg, sizeof(netplay_ctx.error_msg),
              "Invalid player count");
     netplay_ctx.state = NETPLAY_ERROR;
+    netplay_ctx.sync_failed = true;
     return -1;
   }
 
@@ -396,6 +404,8 @@ int netplay_sync_frame(const netplay_input_t *local, netplay_input_t *players,
   if (local_player < 0 || local_player >= num_players) {
     snprintf(netplay_ctx.error_msg, sizeof(netplay_ctx.error_msg),
              "Local player index is not in this match");
+    netplay_ctx.state = NETPLAY_ERROR;
+    netplay_ctx.sync_failed = true;
     return -1;
   }
   netplay_ctx.config.local_player = local_player;
@@ -412,6 +422,7 @@ int netplay_sync_frame(const netplay_input_t *local, netplay_input_t *players,
     snprintf(netplay_ctx.error_msg, sizeof(netplay_ctx.error_msg), "%s",
              err ? err : "Connection lost");
     netplay_ctx.state = NETPLAY_ERROR;
+    netplay_ctx.sync_failed = true;
     return -1;
   }
 
@@ -425,6 +436,10 @@ int netplay_sync_frame(const netplay_input_t *local, netplay_input_t *players,
 
 void netplay_poll(void)
 {
+  // A failed exchange cannot be retried by polling the same playing client.
+  // Keep the frame frozen until an explicit disconnect or reconnect.
+  if (netplay_ctx.sync_failed)
+    return;
   if (!netplay_ctx.initialized || netplay_ctx.client == nullptr)
     return;
 

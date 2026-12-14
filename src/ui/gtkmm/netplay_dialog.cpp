@@ -361,7 +361,7 @@ void NetplayDialog::update_controls()
   spinner_.set_visible(busy());
   cancel_.set_visible(busy() && connecting_);
   cancel_.set_sensitive(!cancel_source_.stop_requested());
-  disconnect_.set_visible(connected);
+  disconnect_.set_visible(connected || phase_ == Phase::ERROR);
   disconnect_.set_sensitive(ready);
   rom_.set_text(rom.empty() ? "No ROM loaded" : "ROM: " + rom);
   rom_.set_tooltip_text(rom);

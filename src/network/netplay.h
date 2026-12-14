@@ -122,6 +122,7 @@ void netplay_disconnect(void);
  * Get the current netplay state.
  */
 netplay_state_t netplay_get_state(void);
+bool netplay_sync_failed(void);
 
 /*
  * Get the last error message.

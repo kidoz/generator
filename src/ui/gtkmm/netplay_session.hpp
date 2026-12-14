@@ -10,9 +10,10 @@ namespace generator {
 class EmulatorCore;
 }
 
-/* Weak so a test that links emulator_thread.cpp without the session
+/* Return false to hold the current frame on sync failure.
+ * Weak so a test that links emulator_thread.cpp without the session
  * file still links. The app provides the strong definition. */
-void netplay_on_frame(generator::EmulatorCore &core) __attribute__((weak));
+bool netplay_on_frame(generator::EmulatorCore &core) __attribute__((weak));
 
 namespace generator::gtkui {
 

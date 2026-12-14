@@ -127,10 +127,22 @@ TEST_CASE("the host's frame sync returns both pads", "[netplay]")
   CHECK(players[1].left == 1);
   CHECK(players[1].a == 0);
 
-  netplay_end_game();
-  CHECK_FALSE(netplay_in_room());
+  SECTION("ending a match leaves the room")
+  {
+    netplay_end_game();
+    CHECK_FALSE(netplay_in_room());
+  }
+  SECTION("a failed exchange stays failed until disconnect")
+  {
+    server.stop();
+    REQUIRE(netplay_sync_frame(&local, players, 2) != 0);
+    netplay_poll();
+    CHECK(netplay_sync_failed());
+    CHECK(netplay_get_state() == NETPLAY_ERROR);
+  }
 
   netplay_disconnect();
+  CHECK_FALSE(netplay_sync_failed());
   netplay_shutdown();
   server.stop();
 }
