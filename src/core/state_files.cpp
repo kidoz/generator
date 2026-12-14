@@ -2,6 +2,7 @@
 #include "state_files.hpp"
 #include "bounded_file.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
@@ -147,6 +148,42 @@ state_write_atomic(const std::filesystem::path &path,
   std::error_code ec;
   std::filesystem::remove(temp, ec);
   return std::unexpected(StateError::Io);
+}
+
+std::expected<void, StateError> read_battery(const std::filesystem::path &path,
+                                             std::span<uint8_t> ram)
+{
+  if (path.empty())
+    return std::unexpected(StateError::NoSlot);
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec))
+    return std::unexpected(ec ? StateError::Io : StateError::NoSlot);
+  auto bytes = state_read_bounded(path, ram.size());
+  if (!bytes)
+    return std::unexpected(bytes.error());
+  if (bytes->size() != ram.size())
+    return std::unexpected(StateError::Corrupt);
+  std::ranges::copy(*bytes, ram.begin());
+  return {};
+}
+
+std::expected<void, StateError> write_battery(const std::filesystem::path &path,
+                                              std::span<const uint8_t> ram)
+{
+  if (path.empty())
+    return std::unexpected(StateError::Io);
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  if (ec)
+    return std::unexpected(StateError::Io);
+#if !defined(_WIN32)
+  std::filesystem::permissions(path.parent_path(),
+                               std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+  if (ec)
+    return std::unexpected(StateError::Io);
+#endif
+  return state_write_atomic(path, ram);
 }
 
 std::vector<uint8_t> state_serialize(std::span<const StateChunk> chunks)

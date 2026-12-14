@@ -135,7 +135,7 @@ TEST_CASE("load_media loads a Genesis file through the public core", "[media]")
   CHECK(core.media_info().kind == MediaKind::Cartridge);
   CHECK(std::string(core.rom_name()) == path);
 
-  core.unload_rom();
+  REQUIRE(core.unload_rom());
   CHECK_FALSE(core.rom_loaded());
   std::remove(path);
 }

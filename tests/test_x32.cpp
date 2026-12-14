@@ -208,7 +208,7 @@ TEST_CASE("EmulatorCore loads X32 media with synthetic boot ROMs", "[x32]")
   const auto state = core.capture_state();
   REQUIRE(state);
   CHECK_FALSE(state->empty());
-  core.unload_rom();
+  REQUIRE(core.unload_rom());
   CHECK_FALSE(core.rom_loaded());
 
   std::remove(game);

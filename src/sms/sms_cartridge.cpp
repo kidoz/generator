@@ -47,6 +47,7 @@ std::expected<void, std::string> SmsCartridge::load(std::vector<uint8_t> rom)
     return std::unexpected("SMS ROM image is empty");
   }
   m_rom = std::move(rom);
+  m_rom_id = state_fnv1a64(m_rom);
   m_sram.fill(0);
   m_sram_dirty = false;
   reset();
@@ -56,6 +57,7 @@ std::expected<void, std::string> SmsCartridge::load(std::vector<uint8_t> rom)
 void SmsCartridge::unload()
 {
   m_rom.clear();
+  m_rom_id = 0;
   m_sram.fill(0);
   m_sram_dirty = false;
   reset();
@@ -88,7 +90,7 @@ bool SmsCartridge::loaded() const
 
 uint64_t SmsCartridge::rom_id() const
 {
-  return state_fnv1a64(m_rom);
+  return m_rom_id;
 }
 
 uint32_t SmsCartridge::map_rom(uint8_t bank, uint16_t addr) const

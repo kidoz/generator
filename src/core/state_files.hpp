@@ -28,6 +28,11 @@ std::expected<void, StateError>
 state_write_atomic(const std::filesystem::path &path,
                    std::span<const uint8_t> bytes);
 
+std::expected<void, StateError> read_battery(const std::filesystem::path &path,
+                                             std::span<uint8_t> ram);
+std::expected<void, StateError> write_battery(const std::filesystem::path &path,
+                                              std::span<const uint8_t> ram);
+
 std::vector<uint8_t> state_serialize(std::span<const StateChunk> chunks);
 
 }  // namespace generator

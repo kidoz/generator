@@ -68,7 +68,7 @@ public:
   std::expected<void, std::string>
   load_rom_mem(std::span<const uint8_t> rom_data,
                std::string_view filename = {});
-  void unload_rom();
+  std::expected<void, StateError> unload_rom() override;
   bool rom_loaded() const;
 
   // --- Emulation ---
@@ -232,7 +232,6 @@ private:
   uint16_t read_port(int port);
   void emit_audio_sample();
   void flush_audio();
-  void setup_sram();
   void power_on();           /* reset hold + vector fetch */
   void finish_frame_video(); /* emit the field through the video seam */
   void halt(const char *why);
@@ -243,8 +242,9 @@ private:
   std::filesystem::path state_slot_path(int slot) const;
   std::filesystem::path readable_slot_path(int slot) const;
   std::filesystem::path battery_path() const;
-  void flush_battery();
-  void restore_battery();
+  std::span<uint8_t> battery_ram();
+  void clear_battery_dirty();
+  std::expected<void, StateError> flush_battery() override;
   std::expected<std::vector<uint8_t>, StateError> capture_state(int slot);
   std::expected<void, StateError> save_state_impl(std::string_view filename,
                                                   int slot);
@@ -277,6 +277,7 @@ private:
   static constexpr int64_t kMaxMix = 32768 * kFmGain + 32768 / kPsgGainDiv;
 
   std::vector<uint8_t> m_rom;
+  uint64_t m_rom_id = 0;
   t_cartinfo m_cartinfo{};
   std::array<char, 128> m_leafname{};
 

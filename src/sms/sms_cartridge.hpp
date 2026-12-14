@@ -50,6 +50,7 @@ private:
   uint32_t map_rom(uint8_t bank, uint16_t addr) const;
 
   std::vector<uint8_t> m_rom;
+  uint64_t m_rom_id = 0;
   std::array<uint8_t, kSramSize> m_sram{};
   SmsMapper m_mapper = SmsMapper::Sega;
   uint8_t m_control = 0;

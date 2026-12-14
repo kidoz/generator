@@ -117,6 +117,33 @@ void header_text(char *out, size_t out_size, const uint8_t *rom, size_t field,
 }
 
 
+struct CartridgeRam {
+  uint32_t start = 0;
+  std::vector<uint8_t> bytes;
+};
+
+CartridgeRam cartridge_ram(std::span<const uint8_t> rom)
+{
+  /* External-memory header: "RA" at $1B0, type at $1B2, then inclusive
+   * start/end addresses at $1B4/$1B8. */
+  if (rom.size() < 0x1BC || rom[0x1B0] != 'R' || rom[0x1B1] != 'A') {
+    return {};
+  }
+  const uint8_t sram_type = rom[0x1B2];
+  if ((sram_type & 0x48) != 0x48) { /* not battery-backed SRAM */
+    return {};
+  }
+  const uint32_t start = (uint32_t)rom[0x1B4] << 24 |
+                         (uint32_t)rom[0x1B5] << 16 |
+                         (uint32_t)rom[0x1B6] << 8 | rom[0x1B7];
+  const uint32_t end = (uint32_t)rom[0x1B8] << 24 | (uint32_t)rom[0x1B9] << 16 |
+                       (uint32_t)rom[0x1BA] << 8 | rom[0x1BB];
+  if (end >= start && (uint64_t)end - start < 0x10000) {
+    const uint32_t size = end - start + 1;
+    return {start, std::vector<uint8_t>(size)};
+  }
+  return {};
+}
 }  // namespace
 
 std::expected<void, std::string> Machine::load_rom(std::string_view filename)
@@ -136,23 +163,34 @@ Machine::load_rom_mem(std::span<const uint8_t> rom_data,
     return std::unexpected(normalized.error());
   }
 
-  /* Keep the previous cartridge if its battery file cannot be written.
-   * A machine with nowhere to put that file (no home directory) drops
-   * the dirty flag inside flush_battery and still switches. */
-  flush_battery();
-  if (m_bus.sram_dirty() || (m_sega_cd && m_sega_cd->backup_ram_dirty())) {
-    return std::unexpected(std::string(state_error_message(StateError::Io)));
+  if (!flush_battery())
+    return std::unexpected("Could not save battery RAM for the current game");
+
+  const auto id = state_fnv1a64(*normalized);
+  auto ram = cartridge_ram(*normalized);
+  auto target = m_sega_cd ? std::span<uint8_t>(m_sega_cd->backup_ram())
+                          : std::span<uint8_t>(ram.bytes);
+  if (!target.empty()) {
+    const auto path =
+        state_battery_file(id, m_sega_cd ? "backup.bram" : "battery.sram");
+    auto restored = read_battery(path, target);
+    if (!restored && restored.error() != StateError::NoSlot)
+      return std::unexpected("Cannot restore battery RAM from " +
+                             path.string());
   }
 
   /* Detach borrowed storage before either vector can reallocate. The new
    * cartridge starts from a cold machine on the next frame. */
   m_bus.attach_rom(nullptr, 0);
   m_bus.disable_sram();
-  m_sram.clear();
+  m_sram = std::move(ram.bytes);
+  m_rom_id = id;
   m_rom = std::move(*normalized);
   parse_rom_header();
-  setup_sram();
-  restore_battery();
+  if (!m_sram.empty())
+    m_bus.enable_sram(m_sram.data(), ram.start, m_sram.size(), true);
+  clear_battery_dirty();
+  m_leafname = {};
   m_powered = false;
   m_halted = false;
   m_mclk_total = 0;
@@ -167,9 +205,11 @@ Machine::load_rom_mem(std::span<const uint8_t> rom_data,
   return {};
 }
 
-void Machine::unload_rom()
+std::expected<void, StateError> Machine::unload_rom()
 {
-  flush_battery();
+  if (auto saved = flush_battery(); !saved)
+    return saved;
+  m_rom_id = 0;
   m_bus.attach_rom(nullptr, 0);
   m_bus.disable_sram();
   m_sram.clear();
@@ -178,8 +218,8 @@ void Machine::unload_rom()
   m_leafname = {};
   m_powered = false;
   m_halted = false;
+  return {};
 }
-
 
 bool Machine::rom_loaded() const
 {
@@ -188,7 +228,7 @@ bool Machine::rom_loaded() const
 
 uint64_t Machine::rom_id() const
 {
-  return state_fnv1a64(std::span<const uint8_t>{m_rom.data(), m_rom.size()});
+  return m_rom_id;
 }
 
 void Machine::parse_rom_header()

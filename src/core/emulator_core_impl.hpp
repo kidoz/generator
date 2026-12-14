@@ -53,7 +53,7 @@ public:
   load_rom(std::string_view filename) = 0;
   virtual std::expected<void, std::string>
   load_rom_mem(std::span<const uint8_t> rom_data) = 0;
-  virtual void unload_rom() = 0;
+  virtual std::expected<void, StateError> unload_rom() = 0;
   virtual bool rom_loaded() const = 0;
 
   // --- Emulation ---

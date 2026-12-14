@@ -65,6 +65,16 @@ public:
     m_logger->log(LogLevel::Verbose, "core: machine created");
   }
 
+  std::expected<void, std::string> load_candidate(EmulatorMachine &candidate,
+                                                  std::span<const uint8_t> data,
+                                                  std::string_view filename)
+  {
+    // Different discs can share a BIOS and its backup RAM file.
+    if (!m_machine->flush_battery())
+      return std::unexpected("Could not save battery RAM for the current game");
+    return candidate.load_rom_mem(data, filename);
+  }
+
   std::expected<void, std::string>
   load_detected(const MediaInfo &info, std::span<const uint8_t> data,
                 std::string_view filename, const MediaLoadOptions &options)
@@ -93,15 +103,9 @@ public:
       candidate = std::make_unique<Machine>(m_audio, m_video, m_logger_owner);
     }
 
-    auto result = candidate->load_rom_mem(data, filename);
+    auto result = load_candidate(*candidate, data, filename);
     if (!result) {
       return result;
-    }
-    if (m_machine->rom_loaded()) {
-      const auto saved = m_machine->save_sram();
-      if (!saved) {
-        return std::unexpected(std::string(state_error_message(saved.error())));
-      }
     }
     m_machine = std::move(candidate);
     m_media_info = info;
@@ -119,17 +123,11 @@ public:
 
     auto candidate =
         std::make_unique<Machine>(m_audio, m_video, m_logger_owner);
-    auto loaded = candidate->load_rom_mem(data, filename);
+    auto loaded = load_candidate(*candidate, data, filename);
     if (!loaded) {
       return loaded;
     }
     candidate->attach_x32_cartridge(boot->master, boot->slave);
-    if (m_machine->rom_loaded()) {
-      const auto saved = m_machine->save_sram();
-      if (!saved) {
-        return std::unexpected(std::string(state_error_message(saved.error())));
-      }
-    }
     m_machine = std::move(candidate);
     m_media_info = info;
     return {};
@@ -168,20 +166,14 @@ public:
       candidate->attach_x32(std::make_unique<X32>(std::span<const uint8_t>{},
                                                   boot->master, boot->slave));
     }
-    auto loaded = candidate->load_rom_mem(
-        firmware->bytes(), options.sega_cd_firmware->path.string());
+    auto loaded = load_candidate(*candidate, firmware->bytes(),
+                                 options.sega_cd_firmware->path.string());
     if (!loaded) {
       return loaded;
     }
     // BIOS headers pass through cartridge parsing, which may reset the video
     // mode. The explicitly selected firmware region determines CD timing.
     candidate->set_video_mode(pal ? 1 : 0, 0);
-    if (m_machine->rom_loaded()) {
-      const auto saved = m_machine->save_sram();
-      if (!saved) {
-        return std::unexpected(std::string(state_error_message(saved.error())));
-      }
-    }
     m_machine = std::move(candidate);
     m_media_info = info;
     return {};
@@ -235,10 +227,12 @@ public:
     return load_detected(*detected, rom_data, {}, MediaLoadOptions{});
   }
 
-  void unload_rom() override
+  std::expected<void, StateError> unload_rom() override
   {
-    m_machine->unload_rom();
-    m_media_info = {};
+    auto result = m_machine->unload_rom();
+    if (result)
+      m_media_info = {};
+    return result;
   }
 
   bool rom_loaded() const override

@@ -2,6 +2,7 @@
 
 #include "emulator_core.hpp"
 #include "sms/sms_machine.hpp"
+#include "core/state_files.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -317,4 +318,44 @@ TEST_CASE("core machine replacement works in both directions", "[sms]")
   REQUIRE(core.load_rom_mem(make_boot_rom()));
   CHECK(core.media_info().system == SystemKind::MasterSystem);
   core.run_frame();
+}
+
+TEST_CASE("SMS dirty SRAM survives failed unload and can be retried", "[sms]")
+{
+  TempData temp;
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_boot_rom()));
+  auto &cart = machine.cartridge_debug();
+  const auto path = state_battery_file(cart.rom_id(), "battery.sram");
+  REQUIRE(std::filesystem::create_directories(path));
+  cart.write(0xFFFC, 0x08);
+  cart.write(0x9000, 0x5A);
+  CHECK(machine.unload_rom() == std::unexpected(StateError::Io));
+  CHECK(cart.sram_dirty());
+  CHECK(cart.read(0x9000) == 0x5A);
+  std::filesystem::rename(path, temp.path / "blocked");
+  REQUIRE(machine.unload_rom());
+  REQUIRE(machine.load_rom_mem(make_boot_rom()));
+  cart.write(0xFFFC, 0x08);
+  CHECK(cart.read(0x9000) == 0x5A);
+}
+
+TEST_CASE("System switching preserves damaged SMS saves and clean memory",
+          "[sms]")
+{
+  TempData temp;
+  EmulatorCore core(std::make_unique<NullAudio>(),
+                    std::make_unique<RecordingVideo>(),
+                    std::make_shared<NullLogger>());
+  const auto rom = make_boot_rom();
+  const auto path = state_battery_file(state_fnv1a64(rom), "battery.sram");
+  REQUIRE(core.load_rom_mem(rom));
+  REQUIRE(core.load_rom_mem(make_genesis_rom()));
+  CHECK_FALSE(std::filesystem::exists(path));
+  REQUIRE(std::filesystem::create_directories(path.parent_path()));
+  std::ofstream(path, std::ios::binary) << "bad";
+  CHECK_FALSE(core.load_rom_mem(rom));
+  CHECK(core.media_info().system == SystemKind::MegaDrive);
+  REQUIRE(core.unload_rom());
+  CHECK(std::filesystem::file_size(path) == 3);
 }

@@ -194,18 +194,20 @@ MasterSystemMachine::load_rom_mem(std::span<const uint8_t> rom_data,
   if (!normalized) {
     return std::unexpected(normalized.error());
   }
-  if (m_cartridge.sram_dirty()) {
-    const auto saved = save_sram();
-    if (!saved) {
-      return std::unexpected(std::string(state_error_message(saved.error())));
-    }
-  }
+  if (!flush_battery())
+    return std::unexpected("Could not save battery RAM for the current game");
 
-  auto loaded = m_cartridge.load(std::move(*normalized));
-  if (!loaded) {
+  SmsCartridge candidate;
+  auto loaded = candidate.load(std::move(*normalized));
+  if (!loaded)
     return loaded;
-  }
+  const auto path = state_battery_file(candidate.rom_id(), "battery.sram");
+  auto restored = read_battery(path, candidate.sram());
+  if (!restored && restored.error() != StateError::NoSlot)
+    return std::unexpected("Cannot restore battery RAM from " + path.string());
+  m_cartridge = std::move(candidate);
   m_cartinfo = {};
+  m_leafname = {};
   if (!filename.empty()) {
     set_leafname(m_leafname, filename);
     std::snprintf(m_cartinfo.name_domestic, sizeof(m_cartinfo.name_domestic),
@@ -216,19 +218,20 @@ MasterSystemMachine::load_rom_mem(std::span<const uint8_t> rom_data,
   m_powered = false;
   m_mclk_total = 0;
   m_frames = 0;
-  (void)load_sram();
   return {};
 }
 
-void MasterSystemMachine::unload_rom()
+std::expected<void, StateError> MasterSystemMachine::unload_rom()
 {
-  (void)flush_battery();
+  if (auto saved = flush_battery(); !saved)
+    return saved;
   m_cartridge.unload();
   m_cartinfo = {};
   m_leafname = {};
   m_powered = false;
   m_mclk_total = 0;
   m_frames = 0;
+  return {};
 }
 
 bool MasterSystemMachine::rom_loaded() const
@@ -454,52 +457,27 @@ std::expected<void, StateError> MasterSystemMachine::save_sram()
   if (!rom_loaded()) {
     return std::unexpected(StateError::NotLoaded);
   }
-  const auto path = battery_path();
-  if (path.empty()) {
-    return std::unexpected(StateError::Io);
-  }
-  std::error_code ec;
-  std::filesystem::create_directories(path.parent_path(), ec);
-  if (ec) {
-    return std::unexpected(StateError::Io);
-  }
-  return state_write_atomic(path, m_cartridge.sram());
+  auto saved = write_battery(battery_path(), m_cartridge.sram());
+  if (saved)
+    m_cartridge.clear_sram_dirty();
+  return saved;
 }
 
 std::expected<void, StateError> MasterSystemMachine::load_sram()
 {
-  if (!rom_loaded()) {
+  if (!rom_loaded())
     return std::unexpected(StateError::NotLoaded);
-  }
-  const auto path = battery_path();
-  if (path.empty()) {
-    return std::unexpected(StateError::Io);
-  }
-  std::error_code ec;
-  if (!std::filesystem::exists(path, ec)) {
-    return {};
-  }
-  auto data = state_read_bounded(path, SmsCartridge::kSramSize);
-  if (!data) {
-    return std::unexpected(data.error());
-  }
-  if (data->size() == SmsCartridge::kSramSize) {
-    std::copy_n(data->data(), data->size(), m_cartridge.sram().data());
-  }
-  m_cartridge.clear_sram_dirty();
-  return {};
+  auto loaded = read_battery(battery_path(), m_cartridge.sram());
+  if (loaded)
+    m_cartridge.clear_sram_dirty();
+  return loaded;
 }
 
 std::expected<void, StateError> MasterSystemMachine::flush_battery()
 {
-  if (!m_cartridge.sram_dirty()) {
+  if (!m_cartridge.sram_dirty())
     return {};
-  }
-  auto result = save_sram();
-  if (result) {
-    m_cartridge.clear_sram_dirty();
-  }
-  return result;
+  return save_sram();
 }
 
 std::expected<std::vector<uint8_t>, StateError>

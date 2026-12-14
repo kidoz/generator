@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "core/machine.hpp"
+#include "core/state_files.hpp"
+#include "emulator_core.hpp"
 
 #include "gensoundp.h"
 
@@ -719,4 +721,61 @@ TEST_CASE("battery SRAM is reloaded with the cartridge", "[rom_loading][sram]")
   machine.run_frame();
   CHECK(machine.cpu().d(0) == 0x1234);
   fs::remove_all(dir, ec);
+}
+
+TEST_CASE("Failed battery writes preserve the active cartridge until retry",
+          "[rom_loading][sram]")
+{
+  namespace fs = std::filesystem;
+  const auto dir =
+      fs::temp_directory_path() /
+      ("generator-retry-" +
+       std::to_string(
+           std::chrono::steady_clock::now().time_since_epoch().count()));
+  REQUIRE(fs::create_directory(dir));
+  ScopedEnv env("XDG_DATA_HOME", dir.string());
+  const auto rom = make_sram_rom();
+  EmulatorCore core(std::make_unique<NullAudio>(),
+                    std::make_unique<NullVideo>(),
+                    std::make_shared<NullLogger>());
+  REQUIRE(core.load_rom_mem(rom));
+  const auto path = state_battery_file(state_fnv1a64(rom), "battery.sram");
+  // A directory in place of the destination forces rename to fail even as root.
+  REQUIRE(fs::create_directories(path));
+  core.run_frame();
+  CHECK(core.unload_rom() == std::unexpected(StateError::Io));
+  CHECK(core.rom_loaded());
+  CHECK(core.media_info().system == SystemKind::MegaDrive);
+  CHECK_FALSE(core.load_rom_mem(make_rom(0x4000, 0x200)));
+  fs::rename(path, dir / "blocked");
+  REQUIRE(core.unload_rom());
+  CHECK_FALSE(core.rom_loaded());
+  auto restored = make_machine();
+  REQUIRE(restored.load_rom_mem(rom));
+  restored.run_frame();
+  CHECK(restored.cpu().d(0) == 0x1234);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("A damaged battery cannot replace the running cartridge",
+          "[rom_loading][sram]")
+{
+  namespace fs = std::filesystem;
+  const auto dir =
+      fs::temp_directory_path() /
+      ("generator-corrupt-" +
+       std::to_string(
+           std::chrono::steady_clock::now().time_since_epoch().count()));
+  ScopedEnv env("XDG_DATA_HOME", dir.string());
+  const auto rom = make_sram_rom();
+  const auto path = state_battery_file(state_fnv1a64(rom), "battery.sram");
+  REQUIRE(fs::create_directories(path.parent_path()));
+  std::ofstream(path, std::ios::binary) << "bad";
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_rom(0x4000, 0x200), "original.bin"));
+  CHECK_FALSE(machine.load_rom_mem(rom));
+  CHECK(std::string_view(machine.rom_name()) == "original.bin");
+  REQUIRE(machine.unload_rom());
+  CHECK(fs::file_size(path) == 3);
+  fs::remove_all(dir);
 }

@@ -26,7 +26,7 @@ public:
   virtual std::expected<void, std::string>
   load_rom_mem(std::span<const uint8_t> rom_data,
                std::string_view filename) = 0;
-  virtual void unload_rom() = 0;
+  virtual std::expected<void, StateError> unload_rom() = 0;
   virtual bool rom_loaded() const = 0;
 
   virtual void reset() = 0;
@@ -41,6 +41,7 @@ public:
   virtual std::expected<void, StateError> save_state_slot(int slot) = 0;
   virtual std::expected<void, StateError> load_state_slot(int slot) = 0;
   virtual time_t state_slot_date(int slot) const = 0;
+  virtual std::expected<void, StateError> flush_battery() = 0;
   virtual std::expected<void, StateError> save_sram() = 0;
   virtual std::expected<void, StateError> load_sram() = 0;
 

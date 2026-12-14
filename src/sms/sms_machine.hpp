@@ -43,7 +43,7 @@ public:
   std::expected<void, std::string>
   load_rom_mem(std::span<const uint8_t> rom_data,
                std::string_view filename = {}) override;
-  void unload_rom() override;
+  std::expected<void, StateError> unload_rom() override;
   bool rom_loaded() const override;
 
   void reset() override;
@@ -120,7 +120,7 @@ private:
   uint64_t rom_id() const;
   std::filesystem::path state_slot_path(int slot) const;
   std::filesystem::path battery_path() const;
-  std::expected<void, StateError> flush_battery();
+  std::expected<void, StateError> flush_battery() override;
 
   std::unique_ptr<IAudioBackend> m_owned_audio;
   std::unique_ptr<IVideoBackend> m_owned_video;

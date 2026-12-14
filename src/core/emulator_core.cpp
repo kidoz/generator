@@ -45,9 +45,9 @@ EmulatorCore::load_rom_mem(std::span<const uint8_t> rom_data)
   return m_impl->load_rom_mem(rom_data);
 }
 
-void EmulatorCore::unload_rom()
+std::expected<void, StateError> EmulatorCore::unload_rom()
 {
-  m_impl->unload_rom();
+  return m_impl->unload_rom();
 }
 
 bool EmulatorCore::rom_loaded() const

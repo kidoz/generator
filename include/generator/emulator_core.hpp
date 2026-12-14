@@ -52,7 +52,8 @@ public:
   std::expected<void, std::string> load_rom(std::string_view filename);
   std::expected<void, std::string>
   load_rom_mem(std::span<const uint8_t> rom_data);
-  void unload_rom();
+  // On battery write failure the current game remains loaded for retry.
+  std::expected<void, StateError> unload_rom();
   bool rom_loaded() const;
 
   // --- Emulation ---

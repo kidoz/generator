@@ -199,6 +199,16 @@ The NodalKit, console, and headless frontends do not expose BIOS selection.
 Sega CD save states are supported through the core API; 32X combinations
 remain unsupported.
 
+## Battery saves and verification
+
+Battery RAM is stored under the per-ROM directory in
+`$XDG_DATA_HOME/generator/states` (default `~/.local/share/generator/states`).
+A failed write leaves the cartridge loaded so the caller can retry
+`EmulatorCore::unload_rom()` after fixing storage. Check its
+`std::expected<void, StateError>` result before closing the core.
+If an existing battery file cannot be read or has the wrong size, loading
+stops. Back up the file before repairing it or moving it aside.
+
 ## Features
 
 - **xBRZ Upscaling** - High-quality pixel art upscaling (2x, 3x, 4x)
