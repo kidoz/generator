@@ -2,14 +2,9 @@
 
 #pragma once
 
-#include "emulator_core.hpp"
+#include "core_instance.hpp"
 
 #include <glibmm/bytes.h>
-
-#include <memory>
-
-// Global emulator core instance
-extern std::unique_ptr<generator::EmulatorCore> g_emulator_core;
 
 /* Adopt the newest completed field as a private snapshot for the UI
  * thread. The data is copied under the frame lock, so the result stays

@@ -295,6 +295,14 @@ void GeneratorApp::save_or_load_state(bool save)
   m_emu_thread.run_exclusive([&] {
     result = save ? g_emulator_core->save_state_slot(m_state_slot)
                   : g_emulator_core->load_state_slot(m_state_slot);
+    if (result && !save) {
+      /* Drop pre-load audio and input state so the restored timeline is not
+       * driven by the old one. */
+      soundp_flush();
+      if (m_main_window) {
+        m_main_window->get_input_controller().release_all();
+      }
+    }
   });
 
   if (!result) {
@@ -302,15 +310,6 @@ void GeneratorApp::save_or_load_state(bool save)
         save ? "Save State Failed" : "Load State Failed",
         std::string(generator::state_error_message(result.error())));
     return;
-  }
-
-  if (!save) {
-    /* Drop pre-load audio and input state so the restored timeline is not
-     * driven by the old one. */
-    soundp_flush();
-    if (m_main_window) {
-      m_main_window->get_input_controller().release_all();
-    }
   }
 
   std::cout << (save ? "State saved to slot " : "State loaded from slot ")

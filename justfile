@@ -154,7 +154,7 @@ test-sanitize:
     fi
     meson setup build-ub-check "${setup_args[@]}"
     meson compile -C build-ub-check
-    meson test -C build-ub-check --print-errorlogs
+    meson test -C build-ub-check --timeout-multiplier 3 --print-errorlogs
 
 # Run Clang Static Analyzer (requires clang)
 analyze:

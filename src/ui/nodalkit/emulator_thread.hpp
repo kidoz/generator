@@ -3,11 +3,10 @@
 
 #pragma once
 
+#include "../common/frame_worker.hpp"
+
 #include <atomic>
-#include <condition_variable>
 #include <functional>
-#include <mutex>
-#include <thread>
 
 namespace generator::nkui {
 
@@ -53,15 +52,7 @@ public:
 private:
   void thread_loop();
 
-  std::thread thread_;
-  std::mutex mutex_;
-  std::condition_variable cond_;
-
-  bool thread_alive_ = false;
-  bool frame_requested_ = false;
-  bool exclusive_requested_ = false;
-  bool exclusive_active_ = false;
-  std::condition_variable exclusive_cv_;
+  generator::FrameWorker m_worker;
   std::atomic<bool> emulation_running_{false};
   std::atomic<bool> render_complete_{false};
 };

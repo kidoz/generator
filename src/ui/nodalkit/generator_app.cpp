@@ -283,14 +283,13 @@ void GeneratorApp::load_state()
     return;
 
   std::expected<void, StateError> result;
-  emulator_.run_exclusive(
-      [&] { result = g_emulator_core->load_state_slot(state_slot_); });
-  if (result) {
-    /* Drop samples queued before the load so the old timeline does not
-     * keep playing over the restored one. */
-    soundp_flush();
-  }
-  window_->input().release_all();
+  emulator_.run_exclusive([&] {
+    result = g_emulator_core->load_state_slot(state_slot_);
+    if (result) {
+      soundp_flush();
+      window_->input().release_all();
+    }
+  });
 
   window_->show_toast(
       result ? "State loaded from slot " + std::to_string(state_slot_)

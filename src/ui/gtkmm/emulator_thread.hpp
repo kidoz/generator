@@ -1,8 +1,7 @@
 #pragma once
 
-#include <thread>
-#include <mutex>
-#include <condition_variable>
+#include "../common/frame_worker.hpp"
+
 #include <atomic>
 #include <functional>
 
@@ -37,15 +36,6 @@ public:
 private:
   void thread_loop();
 
-  std::thread m_thread;
-  std::mutex m_mutex;
-  std::mutex m_exclusive_mutex;
-  std::condition_variable m_cond;
-
-  bool m_thread_alive{false};
-  bool m_frame_requested{false};
-  bool m_exclusive_requested{false};
-  bool m_exclusive_active{false};
-  std::condition_variable m_exclusive_cond;
+  generator::FrameWorker m_worker;
   std::atomic<bool> m_emulation_running{false};
 };

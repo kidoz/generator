@@ -7,6 +7,7 @@
 # and any backend can use it just by including the header.
 
 ui_common_sources = files(
+    'frame_worker.hpp',
     'vdp_frame_renderer.cpp',
     'stream_logger.cpp'
 )

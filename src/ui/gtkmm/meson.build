@@ -4,6 +4,7 @@
 gtkmm_ui_sources = files(
     'generator_app.cpp',
     'main_window.cpp',
+    'core_instance.hpp',
     'emulator_thread.cpp',
     'emulator_view.cpp',
     'video_presentation.cpp',
