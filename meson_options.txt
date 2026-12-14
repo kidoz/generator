@@ -9,6 +9,12 @@ option('ui-backend',
 )
 
 # Optional features
+option('debug-32x-optimizations',
+  type: 'boolean',
+  value: false,
+  description: 'Optimize SH-2 and 32X (-O2) and 68000 (-Og) in debug builds'
+)
+
 option('logging',
   type: 'boolean',
   value: true,

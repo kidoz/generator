@@ -156,6 +156,22 @@ test-sanitize:
     meson compile -C build-ub-check
     meson test -C build-ub-check --timeout-multiplier 3 --print-errorlogs
 
+# Exercise 68000 and both SH-2s without commercial firmware or cartridges.
+test-32x-builds:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for optimized in false true; do
+        directory="build-compare-32x-$optimized"
+        flags=(--wrap-mode=nodownload --buildtype=debug -Dui-backend=console
+               -Dnetplay=false "-Ddebug-32x-optimizations=$optimized")
+        if [[ -f "$directory/meson-private/coredata.dat" ]]; then
+            flags+=(--reconfigure)
+        fi
+        meson setup "$directory" "${flags[@]}"
+        meson compile -C "$directory" generator-headless
+    done
+    python3 scripts/check_32x_builds.py build-compare-32x-{false,true}/src/ui/headless/generator-headless
+
 # Run Clang Static Analyzer (requires clang)
 analyze:
     @if [ ! -d build ]; then \

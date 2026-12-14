@@ -177,6 +177,28 @@ the next time you open a 32X game. Only these two boot ROMs are used by the
 current core; a separate 68000 BIOS is not required. The Open dialog includes
 `.32x` files.
 
+For faster 32X debugging, enable selective optimization in a debug build.
+This keeps debug symbols and compiles the SH-2 and 32X code at `-O2` and the
+68000 at `-Og`. The UI and remaining core stay at `-O0`. The 68000 setting
+also affects Genesis and Sega CD games. Some optimized variables may be
+unavailable in the debugger.
+
+```bash
+meson configure build -Ddebug-32x-optimizations=true
+meson compile -C build
+```
+
+Set `-Ddebug-32x-optimizations=false` and rebuild to restore the default.
+The option only applies to `--buildtype=debug`.
+
+To optimize the whole application while keeping debug symbols, use a
+separate build directory. This also optimizes the UI.
+
+```bash
+meson setup build-debug-opt --buildtype=debugoptimized -Dui-backend=gtk4 -Db_lto=true -Db_staticpic=false
+meson compile -C build-debug-opt
+```
+
 For faster 32X playback on Linux, enable link-time optimization in a GTK4
 release build.
 
@@ -211,6 +233,19 @@ stops. Back up the file before repairing it or moving it aside.
 
 During a GTK netplay match, a failed input exchange freezes emulation.
 Open Netplay and disconnect or reconnect to resume.
+
+Run `just test-sanitize` for AddressSanitizer and UndefinedBehaviorSanitizer
+coverage, including both UI workers. Run `just test-32x-builds` to compare
+two debug builds with selective optimization off and on. Both recipes
+require locally available dependencies. The comparison uses a synthetic
+startup program and checks per-frame video, final image, audio and state.
+Matching output alone cannot establish commercial game compatibility.
+
+`scripts/record_32x_baseline.py` retains a hash manifest by default.
+Use `--compare-binary` to run a second build, `--keep-artifacts` to keep
+frames, audio and saves, or `--diagnostics` for logs, paths and build details.
+`--include-patch` captures the combined tracked changes against HEAD, including
+binary changes. Review optional files for private information before sharing.
 
 ## Features
 

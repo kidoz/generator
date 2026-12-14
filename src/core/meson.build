@@ -21,20 +21,37 @@ core_sources = files(
   'state_v3.cpp',
 )
 
-core_sources += m68k_sources
 core_sources += z80_sources
 core_sources += bus_sources
 core_sources += vdp_sources
 core_sources += audio_sources
 core_sources += sms_sources
 core_sources += segacd_sources
-core_sources += x32_sources
-core_sources += sh2_sources
+
+core_deps = [common_deps, z80f_dep, chdr_dep]
+optimized_chips = []
+if get_option('debug-32x-optimizations') and get_option('buildtype') == 'debug'
+  optimized_chips += static_library('gen_32x',
+    sources: x32_sources + sh2_sources,
+    include_directories: inc,
+    dependencies: core_deps,
+    override_options: ['optimization=2'],
+  )
+  optimized_chips += static_library('gen_m68k',
+    sources: m68k_sources,
+    include_directories: inc,
+    dependencies: core_deps,
+    override_options: ['optimization=g'],
+  )
+else
+  core_sources += m68k_sources + x32_sources + sh2_sources
+endif
 
 core_lib = static_library('gen_core',
   sources: core_sources,
   include_directories: inc,
-  dependencies: [common_deps, z80f_dep, chdr_dep],
+  dependencies: core_deps,
+  link_whole: optimized_chips,
 )
 
 core_dep = declare_dependency(
