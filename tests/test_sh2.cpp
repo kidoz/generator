@@ -1561,6 +1561,50 @@ TEST_CASE("SH-2 interrupt-disabled instructions defer pending interrupts",
   CHECK(restored.fault() == Sh2::Fault::None);
 }
 
+TEST_CASE("SH-2 deferred interrupts recheck the current mask before entry",
+          "[sh2]")
+{
+  auto bus = make_bus();
+  put16(bus, 0x100, 0x0102);  // STC SR,R1
+  put16(bus, 0x102, 0x440E);  // LDC R4,SR
+  put16(bus, 0x104, 0x0009);
+  put16(bus, 0x106, 0x0009);
+  put16(bus, 0x108, 0x450E);  // LDC R5,SR
+  put16(bus, 0x10A, 0x0009);
+  put16(bus, 0x10C, 0x0009);
+  put32(bus, 0x1100, 0x300);
+  Sh2 cpu(bus);
+  cpu.reset();
+  auto configured = cpu.save();
+  configured.vbr = 0x1000;
+  configured.sr = 0;
+  cpu.restore(configured);
+  cpu.set_r(4, 0x40);
+  cpu.set_r(5, 0);
+  cpu.set_r(15, 0x1000);
+
+  REQUIRE(cpu.step() == 1);
+  REQUIRE(cpu.request_interrupt(0x40, 4));
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.sr() == 0x40);
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == 0x106);
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == 0x108);
+  CHECK(cpu.save().pending_level == 4);
+
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.sr() == 0);
+  CHECK(cpu.step() == 1);
+  CHECK(cpu.pc() == 0x10C);
+  CHECK(cpu.step() == 9);
+  CHECK(cpu.pc() == 0x300);
+  CHECK(cpu.sr() == 0x40);
+  CHECK(bus.read32(0xFF8) == 0x10C);
+  CHECK(bus.read32(0xFFC) == 0);
+  CHECK(cpu.fault() == Sh2::Fault::None);
+}
+
 TEST_CASE("SH-2 register transfers cover every interrupt-disabled encoding",
           "[sh2]")
 {

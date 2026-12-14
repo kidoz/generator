@@ -715,7 +715,9 @@ uint32_t Sh2::execute_step()
     const uint32_t exception_cycles = enter_exception(9, m_pc, 0);
     return m_stall_cycles + exception_cycles;
   }
-  if (m_pending_level != 0 && m_delay_slots == 0 && !m_interrupt_block) {
+  if (m_pending_level != 0 &&
+      (m_pending_level > 15 || m_pending_level > ((m_sr >> 4) & 0xF)) &&
+      m_delay_slots == 0 && !m_interrupt_block) {
     const uint8_t vector = m_pending_vector;
     const uint8_t level = m_pending_level;
     m_pending_level = 0;
