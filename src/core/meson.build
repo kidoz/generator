@@ -7,6 +7,11 @@
 
 core_sources = files(
   'machine.cpp',
+  'machine_audio.cpp',
+  'machine_cartridge.cpp',
+  'machine_persistence.cpp',
+  'machine_scheduler.cpp',
+  'machine_state.cpp',
   'bounded_file.cpp',
   'bounded_file.hpp',
   'emulator_core.cpp',

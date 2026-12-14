@@ -239,7 +239,6 @@ private:
 
   /* Identity of the loaded ROM, used for the per-ROM slot directory. */
   uint64_t rom_id() const;
-  std::filesystem::path user_data_dir() const;
   std::filesystem::path rom_state_dir() const;
   std::filesystem::path state_slot_path(int slot) const;
   std::filesystem::path readable_slot_path(int slot) const;
@@ -264,6 +263,18 @@ private:
   IAudioBackend *m_audio;
   IVideoBackend *m_video;
   std::shared_ptr<ILogger> m_logger;
+
+  /* The master crystals: 53.693175 MHz NTSC, 53.203424 MHz PAL. One
+   * emulated second advances exactly this many master clocks (3420 per
+   * line, 262-line NTSC fields at 59.92 Hz, 313-line PAL fields at
+   * 49.70 Hz), keeping the audio sample stream locked to the emulated
+   * field rather than to nominal 60/50 — the field-count approximations
+   * that preceded this ran the PAL pitch ~0.3% low. */
+  static constexpr uint64_t kMclkPerSecondNtsc = 53693175;
+  static constexpr uint64_t kMclkPerSecondPal = 53203424;
+  static constexpr int32_t kFmGain = 3;     /* +9.5 dB */
+  static constexpr int32_t kPsgGainDiv = 5; /* -14.0 dB */
+  static constexpr int64_t kMaxMix = 32768 * kFmGain + 32768 / kPsgGainDiv;
 
   std::vector<uint8_t> m_rom;
   t_cartinfo m_cartinfo{};
