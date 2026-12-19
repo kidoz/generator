@@ -1,6 +1,8 @@
-# Generator - Sega Genesis/Mega Drive Emulator
+# Generator - Sega Genesis, Master System, Sega CD, and 32X Emulator
 
-Generator is a Sega Genesis (Mega Drive) emulator featuring modern UI options, high-quality upscaling, and accurate emulation.
+Generator is a Sega Genesis (Mega Drive) emulator with Master System, Sega CD,
+Sega 32X, and Sega CD 32X support, featuring modern UI options, high-quality
+upscaling, and accurate emulation.
 
 ![Generator GTK4](docs/screenshots/generator-gtk4.png)
 
@@ -70,6 +72,14 @@ by the test/regression harness.
 - `nodalkit` - NodalKit interface, built from a Meson subproject; the macOS backend
 - `console` - SDL3-based lightweight interface
 
+### Other Options
+
+- `netplay` - Build Kaillera netplay and the GTK Netplay window (default `true`)
+- `audio-rate` - Audio sample rate: `44100`, `48000`, or `96000` (default `48000`)
+- `audio-oversampling` - Internal oversampling factor: `1`, `2`, or `4` (default `2`)
+- `audio-hq-filter` - High-quality multi-stage audio filtering (default `true`)
+- `debug-32x-optimizations` - Selective optimization for 32X debug builds (default `false`)
+
 ### Z80 Emulator
 
 Single C++23 backend: [kidoz/z80f](https://github.com/kidoz/z80f), pulled in
@@ -99,7 +109,7 @@ meson setup build --buildtype=release -Dui-backend=gtk4
 
 - **Meson** >= 0.60.0
 - **Ninja** build system
-- **GCC** >= 13 or Clang >= 16 (C23 support required)
+- **GCC** >= 13 or Clang >= 16 (C++23 support required)
 - **SDL3** >= 3.0.0
 
 ### GTK4 Backend (recommended)
@@ -109,6 +119,8 @@ meson setup build --buildtype=release -Dui-backend=gtk4
 
 ### Optional
 
+- **CMake** - builds the bundled libchdr subproject when no system libchdr is installed
+- **libchdr** >= 0.3.0 - system library for CHD disc loading
 - **libjpeg** - for JPEG screenshot support
 
 ## Usage
@@ -126,8 +138,8 @@ meson setup build --buildtype=release -Dui-backend=gtk4
 - `Ctrl+O` - Open ROM
 - `Ctrl+L` - Load State
 - `Ctrl+S` - Save State
-- `F5` - Reset
 - `Space` - Pause/Resume
+- `Ctrl+,` - Preferences
 - `Ctrl+Q` - Quit
 
 To remap the emulated pads, open **Preferences → Input**. Choose **Settings
@@ -147,8 +159,9 @@ while Generator runs; the first connected pad drives Player 1.
 - `.smd` - Interleaved SMD format (auto-detected)
 - `.gen` - Genesis ROM files
 - `.md` / `.rom` - Raw ROM images using alternate extensions
+- `.sms` - Sega Master System cartridge images
 - `.32x` - Sega 32X cartridge images (requires master and slave SH-2 boot ROMs)
-- `.cue` / `.chd` - Sega CD disc images through `EmulatorCore::load_media()`
+- `.cue` / `.chd` - Sega CD disc images (requires a 128 KiB Sega CD BIOS)
 
 Sega CD CHD loading uses [libchdr](https://github.com/rtissera/libchdr), a
 BSD-licensed reader for MAME's Compressed Hunks of Data format. Meson uses a
@@ -217,9 +230,12 @@ options.sega_cd_firmware = generator::SegaCdFirmware{
 auto result = core.load_media("/path/to/game.chd", options);
 ```
 
-The NodalKit, console, and headless frontends do not expose BIOS selection.
-Sega CD save states are supported through the core API; 32X combinations
-remain unsupported.
+The NodalKit and console frontends do not expose BIOS selection; the headless
+runner accepts 32X boot ROM options. Save states support Genesis, Master
+System, Sega CD, and 32X systems, including Sega CD 32X, with per-ROM slots.
+Sega CD 32X disc loading is available through the core API by setting
+`MediaLoadOptions::attach_32x` and supplying the Sega CD BIOS plus both SH-2
+boot ROMs.
 
 ## Battery saves and verification
 
@@ -249,10 +265,17 @@ binary changes. Review optional files for private information before sharing.
 
 ## Features
 
+- **Multiple Sega systems** - Genesis/Mega Drive, Master System, Sega CD, Sega 32X, and Sega CD 32X
+- **Cycle-accurate core** - 68000, Z80, and dual SH-2 interpreters, dot-clock VDP, and crystal-exact scheduling
+- **YM3438 + SN76489** - Accurate FM and PSG sound, with Sega CD CD-DA and 32X PWM audio
+- **Save States** - Per-ROM save slots for every supported system
+- **Battery Saves** - Battery-backed cartridge SRAM persistence
+- **Netplay** - Kaillera online multiplayer with a GTK4 Netplay window
+- **Input Remapping** - Keyboard and gamepad remapping in GTK4 **Preferences → Input**
 - **xBRZ Upscaling** - High-quality pixel art upscaling (2x, 3x, 4x)
 - **Scale2x/3x/4x** - Fast EPX-based upscaling algorithms
-- **Save States** - Full save/load state support
-- **YM3438 + SN76489** - Accurate sound emulation
+- **Multiple UI backends** - GTK4/libadwaita, NodalKit, and console frontends
+- **Pure C++23** - No C translation units remain
 
 ## Architecture
 
@@ -261,7 +284,17 @@ binary changes. Review optional files for private information before sharing.
 - **68000**: C++23 core in `src/m68k/`, integrated with the machine bus and
   master-clock scheduler
 - **Z80**: [z80f](https://github.com/kidoz/z80f) (C++23) via Meson subproject,
-  integrated through `src/z80/z80.cpp`.
+  integrated through `src/z80/z80.cpp` for Genesis, Sega CD, and Master System
+- **SH-2**: C++23 interpreter in `src/sh2/` with cache, FRT, DIVU, INTC, DMAC,
+  and bus state controller, used by the Sega 32X subsystem in `src/x32/`
+
+### Supported Systems
+
+- **Genesis / Mega Drive**: 68000, Z80, dot-clock VDP, YM3438, and SN76489
+- **Master System**: Z80, Mode 4 VDP, SN76489 PSG, cartridge mappers, and battery SRAM
+- **Sega CD**: sub-68000, gate array, CDC/CDD, PCM, CD-DA, 1M/2M Word RAM, and CUE/BIN or CHD loading
+- **Sega 32X**: dual SH-2 cores, 32X VDP, PWM audio, shared SDRAM, and DREQ bridge
+- **Sega CD 32X**: combined Genesis, Sega CD, and 32X machine; disc loading through the core API
 
 ### Project Structure
 
@@ -269,10 +302,14 @@ binary changes. Review optional files for private information before sharing.
 generator/
 ├── include/generator/   # Public headers (EmulatorCore and the UI seam)
 ├── src/
-│   ├── core/            # EmulatorCore and Machine (clock, cartridge, state)
+│   ├── core/            # EmulatorCore, Machine, media and state helpers
 │   ├── m68k/            # 68000 interpreter
+│   ├── sh2/             # SH-2 interpreter and on-chip peripherals
 │   ├── bus/             # 68000 address decode, ROM mirror, SRAM window
 │   ├── z80/             # Z80 chip and its bus (z80f subproject)
+│   ├── sms/             # Master System machine, VDP, bus, cartridge
+│   ├── segacd/          # Sega CD devices, media, audio, and states
+│   ├── x32/             # Sega 32X subsystem (SH-2s, VDP, PWM)
 │   ├── vdp/             # VDP ports, raster timing, planes and sprites
 │   ├── audio/           # YM3438 and SN76489
 │   ├── video/           # Scanline presentation helpers
@@ -281,6 +318,8 @@ generator/
 │   ├── network/         # Kaillera library (built only with -Dnetplay=true)
 │   ├── ui/              # gtkmm, nodalkit, console, headless
 │   ├── xbrz/            # xBRZ upscaler
+│   ├── data/            # Fonts, icons, and desktop entry
+│   ├── util/            # Logging
 │   └── app/             # Process entry point
 └── meson.build
 ```
