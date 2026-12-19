@@ -25,7 +25,7 @@
 
 /* Version info */
 #ifndef VERSION
-#define VERSION "0.50"
+#define VERSION "0.60.0"
 #endif
 
 /* Default number of frames to run */

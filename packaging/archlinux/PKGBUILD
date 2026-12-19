@@ -1,7 +1,7 @@
 # Maintainer: Aleksandr Pavlov <ckidoz@gmail.com>
 
 pkgname=generator
-pkgver=0.50
+pkgver=0.60.0
 pkgrel=1
 pkgdesc="Sega Genesis/Mega Drive emulator with GTK4 UI"
 arch=('x86_64')

@@ -5,7 +5,7 @@
 # Pure C++ project: the C-to-C++ rewrite is complete, no C translation
 # units remain.
 project('generator', 'cpp',
-  version: '0.50',
+  version: '0.60.0',
   license: 'GPL-2.0-or-later',
   default_options: [
     'cpp_std=c++23',

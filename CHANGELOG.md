@@ -2,23 +2,61 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on Keep a Changelog,
+and this project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [0.60.0] - 2026-12-19
 
 ### Added
 
+- Sega 32X emulation with dual SH-2 cores, on-chip peripherals, cache, bus controller, DMAC, interrupt controller, 32X VDP, and PWM audio
+- Sega CD emulation with the sub-68000, gate array, CDC/CDD, PCM, CD-DA playback, 1M Word RAM mode, and CUE/BIN or CHD disc loading
+- Sega CD 32X support
 - Keyboard and gamepad input remapping for both players in GTK4 **Preferences → Input**
 - Sega Master System emulation with the Z80 CPU, Mode 4 VDP, SN76489 PSG, and NTSC/PAL timing
 - Sega and Codemasters cartridge mappers with battery-backed SRAM persistence
-- Master System save states with per-ROM slot storage
-- `.sms` ROM support in the core and in the GTK4 and NodalKit file pickers
+- Save states for Master System, Sega CD, and 32X with per-ROM slot storage
+- `.sms` ROM support in the core and in the GTK4 and NodalKit file pickers, and `.32x`, `.cue`, and `.chd` media support in the core and GTK4 file picker
+- GTK4 preferences for video presentation, audio output, Sega CD firmware, and Sega 32X boot ROMs
+- GTK4 Netplay window with room list and membership tracking
+- GTK4 save-state controls, with per-ROM save slots and typed errors reported by the GTK4 and console frontends
+- Active system indicator in the GTK4 main window
+- NodalKit UI backend for macOS and Linux systems without GTK
+- Headless runner options for scripted input and button schedules, frame dumps, Z80-RAM write logs, deterministic audio dumps, save-state hashing, and 32X boot ROMs
 
 ### Changed
 
+- Rebuilt the emulation core with cycle-accurate 68000 and Z80 cores, a dot-clock VDP and line renderer, the YM3438 FM chip, and the SN76489 PSG
+- Emulation is paced on the crystal-exact field period and counts 313 lines in PAL mode
+- Controller ports implement the 3-button and 6-button pad protocols, and the console region is derived from the cartridge header
+- Sega CD save slots are separated per disc
 - Save states record the emulated system and reject states saved for another system
+- Save states persist VDP, IO, Z80 bus, audio mixer, CPU clock-phase, Sega CD gate-array, and SH-2 pipeline, cache, interrupt, DMA, and bus state
 - Genesis and Master System save data share the state identity and atomic file helpers
+- Completed the C-to-C++ migration and build the project as pure C++23
+- Updated z80f to 1.0.1, Catch2 to 3.16.1, and NodalKit to 0.7.1
+- Release builds no longer use `-ffast-math`, keeping frame and state hashes consistent with debug builds
+- GTK4 preferences persist between sessions, and emulation-thread access is synchronized around frame snapshots and save-state calls
+- Console frontend reports save-state results and exits on quit
+- Netplay uses poll-based receive timeouts and freezes emulation after a failed input exchange
+
+### Fixed
+
+- Corrected 68000 stack alignment, JSR return addresses, STOP wakeups, exception vectors, PC-relative extension words, bit-operation postincrement, and multiply/divide edge cases
+- Fixed VDP window name-table stride, plane B ordering beneath the window, zero-length DMA handling, dot-clock timing, and HINT counter reload
+- Corrected YM3438 envelope, timer, DAC, SSG-EG, LFO, and key-on handling, and centered the PSG mix
+- Fixed the Z80 bus-acknowledge byte lane
+- Persisted battery-backed SRAM beside save states, kept SRAM accesses within the allocated window, and preserved the loaded game when battery storage fails
+- Rejected save states that would stall the VDP clock and validated state chunks before applying them
+- Flushed queued audio when loading a save state
+- Restored Sega CD sub-CPU wakeup from STOP on interrupts and fixed CDC reset clearing the gate-array destination mode
+- Filtered netplay datagrams from non-peer hosts, dropped replayed and out-of-order game data, and sent each client's input in its own slot
+- Fixed the GTK4 ROM-load thread race, dangling Preferences dialog, and back-to-back exclusive calls on the GTK worker
+- Hardened media and state loading with bounded readers and file-size caps
+
+### Removed
+
+- Legacy Z80 backends and the cppz80 generator script
 
 ## [0.50] - 2026-01-19
 
@@ -298,6 +336,3 @@ The entries below predate this changelog and are preserved verbatim.
 ### 0.03
 
 - First release
-
-[Unreleased]: https://github.com/kidoz/generator/compare/v0.50...HEAD
-[0.50]: https://github.com/kidoz/generator/releases/tag/v0.50

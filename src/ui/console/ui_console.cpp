@@ -42,7 +42,7 @@
 
 /*** Version info ***/
 #ifndef VERSION
-#define VERSION "0.50"
+#define VERSION "0.60.0"
 #endif
 
 static std::unique_ptr<generator::EmulatorCore> console_core;
