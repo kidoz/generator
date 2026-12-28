@@ -183,16 +183,7 @@ endif
 
 # Audio quality configuration
 audio_rate = get_option('audio-rate')
-audio_oversampling = get_option('audio-oversampling')
-audio_hq_filter = get_option('audio-hq-filter')
-
 add_project_arguments('-DSOUND_SAMPLERATE=@0@'.format(audio_rate), language: 'cpp')
-add_project_arguments('-DSOUND_OVERSAMPLING=@0@'.format(audio_oversampling), language: 'cpp')
-if audio_hq_filter
-  add_project_arguments('-DSOUND_HQ_FILTER=1', language: 'cpp')
-else
-  add_project_arguments('-DSOUND_HQ_FILTER=0', language: 'cpp')
-endif
 
 # Include directories - organized by domain
 inc = include_directories(
@@ -280,8 +271,6 @@ summary({
 
 summary({
   'Sample Rate': '@0@ Hz'.format(audio_rate),
-  'Oversampling': '@0@x'.format(audio_oversampling),
-  'HQ Filter': audio_hq_filter,
 }, section: 'Audio Quality')
 
 if ui_backend == 'gtk4'

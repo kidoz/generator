@@ -76,8 +76,6 @@ by the test/regression harness.
 
 - `netplay` - Build Kaillera netplay and the GTK Netplay window (default `true`)
 - `audio-rate` - Audio sample rate: `44100`, `48000`, or `96000` (default `48000`)
-- `audio-oversampling` - Internal oversampling factor: `1`, `2`, or `4` (default `2`)
-- `audio-hq-filter` - High-quality multi-stage audio filtering (default `true`)
 - `debug-32x-optimizations` - Selective optimization for 32X debug builds (default `false`)
 
 ### Z80 Emulator
