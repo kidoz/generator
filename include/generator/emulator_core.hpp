@@ -24,12 +24,8 @@ namespace generator {
 class IAudioBackend;
 class IVideoBackend;
 class ILogger;
-class CoreImplBase;
 
-/* EmulatorCore owns the emulated machine and exposes its API as plain C++
- * methods. It is a forwarding shell over CoreImplBase; the implementation in
- * src/core/emulator_core_impl.cpp adapts the private Machine aggregate. UI
- * backends construct only EmulatorCore. */
+// Backends outlive the replaceable machine. UI clients use only this facade.
 class EmulatorCore {
 public:
   EmulatorCore(std::unique_ptr<IAudioBackend> audio,
@@ -124,7 +120,8 @@ public:
   ILogger &get_logger() const;
 
 private:
-  std::unique_ptr<CoreImplBase> m_impl;
+  struct Impl;
+  std::unique_ptr<Impl> m_impl;
   /* Read by the emulation thread, written by the UI thread. */
   std::atomic<bool> m_paused{false};
 };

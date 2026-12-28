@@ -17,6 +17,27 @@ namespace generator::ui {
  * still runs, silently. */
 class SdlAudioBackend : public IAudioBackend {
 public:
+  int start() override
+  {
+    return soundp_start();
+  }
+  void stop() override
+  {
+    soundp_stop();
+  }
+  void pause() override
+  {
+    soundp_pause();
+  }
+  void resume() override
+  {
+    soundp_resume();
+  }
+  int samples_buffered() const override
+  {
+    return soundp_samplesbuffered();
+  }
+
   void output_samples(std::span<const uint16_t> left,
                       std::span<const uint16_t> right) override
   {

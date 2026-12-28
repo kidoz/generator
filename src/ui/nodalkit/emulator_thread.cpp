@@ -83,7 +83,7 @@ void EmulatorThread::thread_loop()
      * to starve, not merely below the comfort level, or the loop runs
      * fields at double tempo. A queue well past the threshold means we
      * are ahead of the sound hardware, so skip this round entirely. */
-    const int pending = soundp_samplesbuffered();
+    const int pending = g_emulator_core->audio_samples_buffered();
     const int threshold = SOUNDP_THRESHOLD;
 
     bool need_field = elapsed >= field_duration;

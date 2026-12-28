@@ -139,19 +139,14 @@ int ui_loop(void)
 {
   using generator::nkui::g_emulator_core;
 
-  /* Open the sound device before the core exists: the emulation thread
-   * starts pushing fields as soon as it does, and the UI field pacing
-   * reads the queue depth. A failure here is not fatal — the platform
-   * layer drops samples with no device and the emulator runs silently. */
-  if (soundp_start() != 0) {
-    std::cerr << "Continuing without sound: no audio device" << std::endl;
-  }
-
   try {
     g_emulator_core = std::make_unique<generator::EmulatorCore>(
         std::make_unique<generator::ui::SdlAudioBackend>(),
         std::make_unique<generator::nkui::NodalkitVideo>(),
         std::make_shared<generator::ui::StreamLogger>());
+    if (g_emulator_core->audio_start() != 0) {
+      std::cerr << "Continuing without sound: no audio device" << std::endl;
+    }
 
     const std::span<const uint8_t> splash(initcart, initcart_len);
     auto loaded = g_emulator_core->load_rom_mem(splash);

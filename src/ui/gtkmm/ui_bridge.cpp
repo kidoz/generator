@@ -200,18 +200,14 @@ int ui_init(int argc, char *argv[])
 /*** ui_loop - enters the main application loop ***/
 int ui_loop(void)
 {
-  /* Opened before the core: the emulation thread pushes a field as soon
-   * as it runs, and the field pacing reads the queue depth. Failing here
-   * is not fatal - the platform layer drops samples with no device. */
-  if (soundp_start() != 0) {
-    std::cerr << "Continuing without sound: no audio device" << std::endl;
-  }
-
   try {
     g_emulator_core = std::make_unique<EmulatorCore>(
         std::make_unique<generator::ui::SdlAudioBackend>(),
         std::make_unique<UiBridgeVideo>(),
         std::make_shared<generator::ui::StreamLogger>());
+    if (g_emulator_core->audio_start() != 0) {
+      std::cerr << "Continuing without sound: no audio device" << std::endl;
+    }
 
     std::span<const uint8_t> initcart_span(initcart, initcart_len);
     auto res = g_emulator_core->load_rom_mem(initcart_span);

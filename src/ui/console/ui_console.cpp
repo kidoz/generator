@@ -141,7 +141,6 @@ private:
   int lines_rendered_ = 0;
 };
 
-static ConsoleVideo *video_backend = nullptr;
 
 /*** Logger ***/
 class ConsoleLogger : public generator::ILogger {
@@ -383,19 +382,15 @@ void ui_final(void)
 
 void ui_create_core(void)
 {
-  if (!video_backend) {
-    video_backend = new ConsoleVideo();
-  }
-  /* Opened before the core so the first field it emits has somewhere to
-   * go. With no device the platform layer drops samples and the emulator
-   * runs silently rather than failing. */
-  if (soundp_start() != 0) {
-    fprintf(stderr, "Continuing without sound: no audio device\n");
-  }
+  if (console_core)
+    return;
+
   console_core = std::make_unique<generator::EmulatorCore>(
       std::make_unique<generator::ui::SdlAudioBackend>(),
-      std::unique_ptr<generator::IVideoBackend>(video_backend),
-      std::make_shared<ConsoleLogger>());
+      std::make_unique<ConsoleVideo>(), std::make_shared<ConsoleLogger>());
+  if (console_core->audio_start() != 0) {
+    fprintf(stderr, "Continuing without sound: no audio device\n");
+  }
 }
 
 void ui_destroy_core(void)

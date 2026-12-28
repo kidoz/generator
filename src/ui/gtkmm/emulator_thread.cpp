@@ -72,7 +72,7 @@ void EmulatorThread::thread_loop()
       const auto now = Clock::now();
       const auto elapsed = now - last_field;
 
-      int pending = soundp_samplesbuffered();
+      int pending = g_emulator_core->audio_samples_buffered();
       int threshold = SOUNDP_THRESHOLD;
       bool need_frame = false;
 

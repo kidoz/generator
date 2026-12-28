@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Private machine contract used by EmulatorCoreImpl for system selection. */
+/* Private machine contract used by EmulatorCore for system selection. */
 
 #pragma once
 

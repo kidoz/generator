@@ -139,3 +139,46 @@ TEST_CASE("load_media loads a Genesis file through the public core", "[media]")
   CHECK_FALSE(core.rom_loaded());
   std::remove(path);
 }
+
+TEST_CASE("Core delegates audio lifecycle and queue depth to the backend",
+          "[media]")
+{
+  struct Audio final : IAudioBackend {
+    std::string calls;
+    int start() override
+    {
+      calls += 'S';
+      return 7;
+    }
+    void stop() override
+    {
+      calls += 'X';
+    }
+    void pause() override
+    {
+      calls += 'P';
+    }
+    void resume() override
+    {
+      calls += 'R';
+    }
+    int samples_buffered() const override
+    {
+      return 123;
+    }
+    void output_samples(std::span<const uint16_t>,
+                        std::span<const uint16_t>) override
+    {
+    }
+  };
+  auto audio = std::make_unique<Audio>();
+  auto &device = *audio;
+  EmulatorCore core(std::move(audio), std::make_unique<NullVideo>(),
+                    std::make_shared<NullLogger>());
+  CHECK(core.audio_start() == 7);
+  CHECK(core.audio_samples_buffered() == 123);
+  core.pause(true);
+  core.pause(false);
+  core.audio_stop();
+  CHECK(device.calls == "SPRX");
+}
