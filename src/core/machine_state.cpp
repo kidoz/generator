@@ -177,6 +177,8 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
   chunks.push_back(std::move(rom_chunk));
   chunks.push_back(std::move(cpu_chunk));
   chunks.push_back(std::move(ram_chunk));
+  if (!m_sram.empty())
+    chunks.push_back(StateChunk{fourcc("CSRM"), m_sram});
   chunks.push_back(std::move(zram_chunk));
   chunks.push_back(std::move(z80bus_chunk));
   chunks.push_back(std::move(z80_chunk));
@@ -361,6 +363,15 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
     } else if (chunk.id == fourcc("M68K")) {
       cpu_seen = true;
       return read_device_state(r, m_cpu, apply);
+    } else if (chunk.id == fourcc("CSRM")) {
+      if (m_sram.empty() || chunk.data.size() != m_sram.size())
+        return false;
+      if (apply) {
+        // Preserve the live bus mapping. Rewinding alone must not replace
+        // the battery file. A later guest write or explicit save commits it.
+        std::ranges::copy(chunk.data, m_sram.begin());
+        m_bus.clear_sram_dirty();
+      }
     } else if (chunk.id == fourcc("W68K")) {
       const std::span<const uint8_t> data = r.bytes(m_ram.size());
       if (apply && r.ok()) {
@@ -453,9 +464,9 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
   /* Apply in a fixed order, not file order: ZBNK must precede Z80C so a
    * crafted state cannot reorder the reset edge after the register restore. */
   static constexpr uint32_t kApplyOrder[] = {
-      fourcc("BORD"), fourcc("M68K"), fourcc("W68K"), fourcc("WZ80"),
-      fourcc("ZBNK"), fourcc("Z80C"), fourcc("VDP0"), fourcc("YM34"),
-      fourcc("PSG0"), fourcc("IOCH"), fourcc("AUD0")};
+      fourcc("BORD"), fourcc("M68K"), fourcc("CSRM"), fourcc("W68K"),
+      fourcc("WZ80"), fourcc("ZBNK"), fourcc("Z80C"), fourcc("VDP0"),
+      fourcc("YM34"), fourcc("PSG0"), fourcc("IOCH"), fourcc("AUD0")};
   /* Parse every known payload before touching the live machine. Reuse the
    * same reader in both passes so validation cannot drift from application.
    * Missing optional chunks remain compatible with early v3 states. */
@@ -474,6 +485,12 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
     return std::unexpected(StateError::Corrupt);
   }
 
+  // Do not discard an outstanding battery write when rewinding SRAM.
+  if (std::ranges::find(*chunks, fourcc("CSRM"), &StateChunk::id) !=
+      chunks->end()) {
+    if (auto saved = flush_battery(); !saved)
+      return saved;
+  }
   for (const uint32_t id : kApplyOrder) {
     for (const StateChunk &chunk : *chunks) {
       if (chunk.id == id) {

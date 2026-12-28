@@ -249,6 +249,12 @@ On shutdown, the interactive frontends offer a retry if the final battery
 write fails. If the dialog cannot open, the error goes to stderr and the
 process exits with a failure status. Headless runs also report write failures.
 
+Genesis states include cartridge SRAM when present. Restoring a checkpoint
+rewinds SRAM in memory. A later guest write or explicit `save_sram()` persists
+it. Older states without the `CSRM` chunk leave current SRAM untouched. A
+checkpoint made before the first frame preserves pending power-on for both
+Genesis and Master System. Running states keep the existing v3 board layout.
+
 During a GTK netplay match, a failed input exchange freezes emulation.
 Open Netplay and disconnect or reconnect to resume.
 

@@ -853,3 +853,54 @@ TEST_CASE("concurrent saves publish a complete file and respect read limits",
   REQUIRE_FALSE(oversized);
   CHECK(oversized.error() == StateError::Corrupt);
 }
+
+TEST_CASE("Genesis SRAM rewinds without immediately replacing the battery file",
+          "[state_machine][sram]")
+{
+  TempStateDir dir;
+  ScopedEnv env("XDG_DATA_HOME", dir.path().string());
+  auto machine = make_machine();
+  auto rom = make_painter_rom(0x8000, 0x200);
+  rom[0x1B0] = 'R';
+  rom[0x1B1] = 'A';
+  rom[0x1B2] = 0xF8;
+  put_be32(rom, 0x1B4, 0x200000);
+  put_be32(rom, 0x1B8, 0x201fff);
+  // MOVE.W $200000,D0 / ADDQ.W #1,D0 / MOVE.W D0,$200000 / BRA.S back
+  size_t pc = 0x200;
+  for (auto word :
+       {0x3039, 0x0020, 0x0000, 0x5240, 0x33c0, 0x0020, 0x0000, 0x60f0}) {
+    put_be16(rom, pc, word);
+    pc += 2;
+  }
+  REQUIRE(machine.load_rom_mem(rom));
+  machine.run_frame();
+  const auto path = dir.path() / "counter.gst";
+  REQUIRE(machine.save_state(path.string()));
+  const auto original = machine.capture_state().value();
+  machine.run_frame();
+  const auto expected = machine.capture_state().value();
+  const auto battery = state_battery_file(state_fnv1a64(rom), "battery.sram");
+  const auto latest = read_file(battery.string().c_str());
+  REQUIRE(latest.size() == 8192);
+  REQUIRE(machine.load_state(path.string()));
+  CHECK(machine.capture_state().value() == original);
+  CHECK(read_file(battery.string().c_str()) == latest);
+  machine.run_frame();
+  CHECK(machine.capture_state().value() == expected);
+
+  auto chunks = StateV3::deserialize(original).value();
+  std::erase_if(chunks, [](const auto &c) { return c.id == fourcc("CHKS"); });
+  auto ram = std::ranges::find(chunks, fourcc("CSRM"), &StateChunk::id);
+  REQUIRE(ram != chunks.end());
+  ram->data.pop_back();
+  REQUIRE(state_write_atomic(path, state_serialize(chunks)));
+  CHECK(machine.load_state(path.string()) ==
+        std::unexpected(StateError::Corrupt));
+  CHECK(machine.capture_state().value() == expected);
+  std::erase_if(chunks, [](const auto &c) { return c.id == fourcc("CSRM"); });
+  REQUIRE(state_write_atomic(path, state_serialize(chunks)));
+  REQUIRE(machine.load_state(path.string()));
+  REQUIRE(machine.save_sram());
+  CHECK(read_file(battery.string().c_str()) == latest);
+}
