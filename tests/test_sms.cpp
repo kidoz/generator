@@ -359,3 +359,16 @@ TEST_CASE("System switching preserves damaged SMS saves and clean memory",
   REQUIRE(core.unload_rom());
   CHECK(std::filesystem::file_size(path) == 3);
 }
+
+TEST_CASE("SMS state captured before startup still boots", "[sms]")
+{
+  TempData temp;
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_boot_rom()));
+  REQUIRE(machine.save_state_slot(0));
+  machine.run_frame();
+  const auto expected = machine.capture_state().value();
+  REQUIRE(machine.load_state_slot(0));
+  machine.run_frame();
+  CHECK(machine.capture_state().value() == expected);
+}

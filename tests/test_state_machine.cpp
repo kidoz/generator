@@ -854,6 +854,25 @@ TEST_CASE("concurrent saves publish a complete file and respect read limits",
   CHECK(oversized.error() == StateError::Corrupt);
 }
 
+TEST_CASE("A checkpoint before the first field still powers on",
+          "[state_machine]")
+{
+  TempStateDir dir;
+  ScopedEnv env("XDG_DATA_HOME", dir.path().string());
+  auto source = make_machine();
+  auto restored = make_machine();
+  const auto rom = make_painter_rom(0x8000, 0x200);
+  REQUIRE(source.load_rom_mem(rom));
+  REQUIRE(restored.load_rom_mem(rom));
+  REQUIRE(source.save_state_slot(0));
+  restored.run_frame();
+  REQUIRE(restored.load_state_slot(0));
+  source.run_frame();
+  restored.run_frame();
+  CHECK(source.cpu().pc() == restored.cpu().pc());
+  CHECK(source.capture_state().value() == restored.capture_state().value());
+}
+
 TEST_CASE("Genesis SRAM rewinds without immediately replacing the battery file",
           "[state_machine][sram]")
 {

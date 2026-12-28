@@ -59,6 +59,9 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
     w.u8(m_pal ? 1 : 0);
     w.u8(m_halted ? 1 : 0);
     w.u16(m_bus.open_bus_value());
+    // A missing tail denotes a running machine in existing v3 files.
+    if (!m_powered)
+      w.u8(0);
     board_chunk.data = w.take_payload();
   }
 
@@ -348,12 +351,14 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
       const uint8_t halted = r.u8();
       // Early v3 board payloads ended after halted.
       const uint16_t bus_value = r.remaining() ? r.u16() : 0;
+      const uint8_t powered = r.has(1) ? r.u8() : 1;
       board_seen = r.ok();
-      if (pal > 1 || halted > 1) {
+      if (pal > 1 || halted > 1 || powered > 1) {
         return false;
       }
       state_pal = pal != 0;
       if (apply && board_seen) {
+        m_powered = powered != 0;
         m_bus.restore_open_bus(bus_value);
         m_frames = frames;
         m_mclk_total = mclk_total;
@@ -510,7 +515,6 @@ std::expected<void, StateError> Machine::load_state(std::string_view filename)
   m_x32_pending_mclk = 0;
   if (m_x32 && !restore_x32_state(*m_x32, x32_state))
     return std::unexpected(StateError::Corrupt);
-  m_powered = true;
   m_bus.attach_rom(m_rom.data(), m_rom.size());
   m_bus.attach_ram(m_ram.data());
   return {};

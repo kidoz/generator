@@ -499,6 +499,8 @@ MasterSystemMachine::capture_state()
     w.u32(m_frames);
     w.u64(m_mclk_total);
     w.u8(m_pal ? 1 : 0);
+    if (!m_powered)
+      w.u8(0);
     board.data = w.take_payload();
   }
   StateChunk rom{fourcc("ROMI"), {}};
@@ -661,12 +663,17 @@ MasterSystemMachine::load_state(std::string_view filename)
   uint32_t frames;
   uint64_t mclk;
   bool pal;
+  bool powered;
   {
     ChunkReader r{board->data};
     frames = r.u32();
     mclk = r.u64();
     const uint8_t pal_value = r.u8();
     pal = pal_value != 0;
+    const uint8_t power = r.has(1) ? r.u8() : 1;
+    if (power > 1)
+      return std::unexpected(StateError::Corrupt);
+    powered = power != 0;
     if (!r.ok() || r.remaining() != 0 || pal_value > 1) {
       return std::unexpected(StateError::Corrupt);
     }
@@ -771,7 +778,7 @@ MasterSystemMachine::load_state(std::string_view filename)
   m_audio_acc = audio_acc;
   m_mix_acc = mix_acc;
   m_mix_ticks = mix_ticks;
-  m_powered = true;
+  m_powered = powered;
   return {};
 }
 
