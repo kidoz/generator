@@ -170,10 +170,6 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
     meta_chunk.data = w.take_payload();
   }
 
-  /* Optional trailing integrity chunk; the payload is patched after
-   * serialization so it can cover the completed container. */
-  StateChunk checksum_chunk{fourcc("CHKS"), std::vector<uint8_t>(4, 0)};
-
   std::vector<StateChunk> chunks;
   chunks.reserve(14);
   chunks.push_back(std::move(system_chunk));
@@ -199,18 +195,7 @@ std::expected<std::vector<uint8_t>, StateError> Machine::capture_state(int slot)
     chunks.push_back(StateChunk{fourcc("X320"),
                                 serialize_x32_state(save_x32_state(*m_x32))});
   }
-  chunks.push_back(std::move(checksum_chunk));
-  std::vector<uint8_t> blob = StateV3::serialize(chunks);
-
-  const uint32_t checksum = state_crc32(
-      std::span<const uint8_t>{blob.data(), blob.size() - sizeof(uint32_t)});
-  const size_t checksum_at = blob.size() - sizeof(uint32_t);
-  blob[checksum_at] = (uint8_t)(checksum & 0xff);
-  blob[checksum_at + 1] = (uint8_t)((checksum >> 8) & 0xff);
-  blob[checksum_at + 2] = (uint8_t)((checksum >> 16) & 0xff);
-  blob[checksum_at + 3] = (uint8_t)((checksum >> 24) & 0xff);
-
-  return blob;
+  return state_serialize(chunks);
 }
 
 std::expected<void, StateError>
