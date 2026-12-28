@@ -59,7 +59,6 @@ uint8_t ui_vsync = 1;
 t_interlace ui_interlace = DEINTERLACE_BOB;
 t_binding ui_bindings[2] = {{-1, 0}, {-1, 0}};
 static int ui_frameskip = 1;
-static uint8_t ui_info_wrapper = 0;
 static int ui_running = 1;
 static unsigned int ui_frame_count = 0;
 static int ui_pal = 0;
