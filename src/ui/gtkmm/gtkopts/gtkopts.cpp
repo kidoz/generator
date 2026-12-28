@@ -3,7 +3,7 @@
 /* gtk options loading/saving */
 
 #define _GNU_SOURCE 1
-#define _BSD_SOURCE 1
+#define _DEFAULT_SOURCE 1
 #define __EXTENSIONS__ 1
 
 #include <cstdio>
