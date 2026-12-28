@@ -12,6 +12,8 @@ core_sources = files(
   'machine_persistence.cpp',
   'machine_scheduler.cpp',
   'machine_state.cpp',
+  'device_state.cpp',
+  'device_state.hpp',
   'bounded_file.cpp',
   'bounded_file.hpp',
   'emulator_core.cpp',
