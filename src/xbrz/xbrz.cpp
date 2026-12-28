@@ -288,7 +288,7 @@ struct Kernel_3x3 {
 struct Kernel_4x4  // kernel for preprocessing step
 {
   uint32_t a, b, c,  //
-      e, f, g,       // support reinterpret_cast from Kernel_4x4 => Kernel_3x3
+      e, f, g,       // upper-left 3x3 in row order
       i, j, k,       //
       m, n, o, d, h, l, p;
 };
@@ -815,8 +815,8 @@ void scaleImage(const uint32_t *src, uint32_t *trg, int srcWidth, int srcHeight,
 
       // blend all four corners of current pixel
       if (blendingNeeded(blend_xy)) {
-        const auto &ker3 = reinterpret_cast<const Kernel_3x3 &>(
-            ker4);  //"The Things We Do for Perf"
+        const Kernel_3x3 ker3{ker4.a, ker4.b, ker4.c, ker4.e, ker4.f,
+                              ker4.g, ker4.i, ker4.j, ker4.k};
         blendPixel<Scaler, ColorDistance, ROT_0>(ker3, out, trgWidth, blend_xy,
                                                  cfg);
         blendPixel<Scaler, ColorDistance, ROT_90>(ker3, out, trgWidth, blend_xy,
