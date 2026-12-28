@@ -562,17 +562,8 @@ std::expected<void, StateError> Machine::save_state_slot(int slot)
     return std::unexpected(StateError::Io);
   }
 
-  std::error_code ec;
-  std::filesystem::create_directories(path.parent_path(), ec);
-  if (ec) {
-    return std::unexpected(StateError::Io);
-  }
-#if !defined(_WIN32)
-  std::filesystem::permissions(path.parent_path(),
-                               std::filesystem::perms::owner_all,
-                               std::filesystem::perm_options::replace, ec);
-  ec.clear();
-#endif
+  if (auto ready = prepare_state_directory(path); !ready)
+    return ready;
 
   const std::string name = path.string();
   return save_state_impl(name, slot);

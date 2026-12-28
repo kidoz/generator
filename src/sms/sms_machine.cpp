@@ -790,14 +790,8 @@ std::expected<void, StateError> MasterSystemMachine::save_state_slot(int slot)
     return std::unexpected(StateError::NotLoaded);
   }
   const auto path = state_slot_path(slot);
-  if (path.empty()) {
-    return std::unexpected(StateError::Io);
-  }
-  std::error_code ec;
-  std::filesystem::create_directories(path.parent_path(), ec);
-  if (ec) {
-    return std::unexpected(StateError::Io);
-  }
+  if (auto ready = prepare_state_directory(path); !ready)
+    return ready;
   return save_state(path.string());
 }
 

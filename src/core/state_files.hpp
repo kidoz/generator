@@ -28,6 +28,8 @@ std::expected<void, StateError>
 state_write_atomic(const std::filesystem::path &path,
                    std::span<const uint8_t> bytes);
 
+std::expected<void, StateError>
+prepare_state_directory(const std::filesystem::path &path);
 std::expected<void, StateError> read_battery(const std::filesystem::path &path,
                                              std::span<uint8_t> ram);
 std::expected<void, StateError> write_battery(const std::filesystem::path &path,

@@ -167,8 +167,8 @@ std::expected<void, StateError> read_battery(const std::filesystem::path &path,
   return {};
 }
 
-std::expected<void, StateError> write_battery(const std::filesystem::path &path,
-                                              std::span<const uint8_t> ram)
+std::expected<void, StateError>
+prepare_state_directory(const std::filesystem::path &path)
 {
   if (path.empty())
     return std::unexpected(StateError::Io);
@@ -183,6 +183,14 @@ std::expected<void, StateError> write_battery(const std::filesystem::path &path,
   if (ec)
     return std::unexpected(StateError::Io);
 #endif
+  return {};
+}
+
+std::expected<void, StateError> write_battery(const std::filesystem::path &path,
+                                              std::span<const uint8_t> ram)
+{
+  if (auto ready = prepare_state_directory(path); !ready)
+    return ready;
   return state_write_atomic(path, ram);
 }
 
