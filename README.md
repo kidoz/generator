@@ -12,10 +12,10 @@ upscaling, and accurate emulation.
 
 ```bash
 # Install dependencies (Arch Linux)
-sudo pacman -S meson ninja cmake gtk4 libadwaita sdl3
+sudo pacman -S meson ninja cmake gtk4 gtkmm-4.0 libadwaita sdl3
 
 # Install dependencies (Debian/Ubuntu)
-sudo apt-get install meson ninja-build cmake libgtk-4-dev libadwaita-1-dev libsdl3-dev
+sudo apt-get install meson ninja-build cmake libgtk-4-dev libgtkmm-4.0-dev libadwaita-1-dev libsdl3-dev
 
 # Configure and build
 meson setup build -Dui-backend=gtk4
@@ -28,9 +28,9 @@ meson compile -C build
 ### NodalKit UI (macOS, or Linux without GTK)
 
 [NodalKit](https://github.com/kidoz/nodalkit) is a C++23 GUI toolkit pulled in
-automatically as a Meson subproject (`subprojects/nodalkit.wrap`), so the only
-system dependency is SDL3 (audio output and gamepads). This is the backend to
-use on macOS, where it renders through Metal.
+as a Meson subproject (`subprojects/nodalkit.wrap`). Use Meson 1.11 or newer.
+On Linux, install the [Wayland and font dependencies](INSTALL.md#nodalkit-backend)
+alongside SDL3. On macOS this backend renders through Metal.
 
 ```bash
 # macOS
@@ -112,7 +112,7 @@ meson setup build --buildtype=release -Dui-backend=gtk4
 
 ### GTK4 Backend (recommended)
 
-- GTK4 >= 4.10.0
+- GTK4 and gtkmm >= 4.10.0
 - libadwaita >= 1.4.0
 
 ### Optional
