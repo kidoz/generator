@@ -873,6 +873,15 @@ TEST_CASE("A checkpoint before the first field still powers on",
   CHECK(source.capture_state().value() == restored.capture_state().value());
 }
 
+TEST_CASE("Power-on preserves already pressed buttons", "[state_machine]")
+{
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_painter_rom(0x8000, 0x200)));
+  machine.set_input(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
+  CHECK((machine.io_debug_read(0xA10002) & 1) == 0);
+}
+
 TEST_CASE("Genesis SRAM rewinds without immediately replacing the battery file",
           "[state_machine][sram]")
 {

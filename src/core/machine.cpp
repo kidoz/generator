@@ -120,9 +120,8 @@ void Machine::power_on()
   m_z80bus.reset();
   m_io_ctrl = {};
   m_io_data = {};
-  for (auto &in : m_input) {
-    in.clear();
-  }
+  // Host buttons can already be held when the first field starts.
+  // Only reset the emulated controller handshake here.
   m_pad_counter = {};
   m_pad_th = {1, 1};
   m_pad_edge_mclk = {};

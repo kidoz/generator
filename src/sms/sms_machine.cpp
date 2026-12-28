@@ -246,7 +246,6 @@ void MasterSystemMachine::power_on()
   m_vdp.reset(m_pal);
   m_psg.reset();
   m_cpu.reset();
-  m_pause.store(false, std::memory_order_relaxed);
   m_cpu.set_nmi_line(false);
   m_cpu.set_int_line(false);
   m_mclk_total = 0;

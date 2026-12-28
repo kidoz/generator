@@ -24,9 +24,6 @@ void SmsBus::reset()
   m_ram.fill(0);
   m_memory_control = 0xAB;
   m_io_control = 0xFF;
-  for (auto &buttons : m_pads.buttons) {
-    buttons.store(0, std::memory_order_relaxed);
-  }
 }
 
 void SmsBus::set_domestic(bool domestic)

@@ -227,6 +227,7 @@ TEST_CASE("SMS pads use active-low two-button ports", "[sms]")
   REQUIRE(machine.load_rom_mem(make_boot_rom()));
   machine.set_input(0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
   machine.set_input(1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
+  machine.run_frame();
   CHECK((machine.io_debug_read(0xDC) & 0x11) == 0);
   CHECK((machine.io_debug_read(0xDC) & 0x80) == 0);
   CHECK((machine.io_debug_read(0xDD) & 0x08) == 0);
