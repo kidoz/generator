@@ -15,6 +15,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace generator;
@@ -239,16 +240,21 @@ TEST_CASE("SMS Pause belongs to player 1 and survives player 2 updates",
   auto machine = make_machine();
   REQUIRE(machine.load_rom_mem(make_boot_rom()));
   machine.set_input(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
   CHECK(machine.cpu_debug().save_snapshot().nmi_line);
 
   machine.set_input(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
   CHECK(machine.cpu_debug().save_snapshot().nmi_line);
   machine.set_input(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
   CHECK(machine.cpu_debug().save_snapshot().nmi_line);
 
   machine.set_input(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
   CHECK_FALSE(machine.cpu_debug().save_snapshot().nmi_line);
   machine.set_input(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
   CHECK_FALSE(machine.cpu_debug().save_snapshot().nmi_line);
 }
 
@@ -372,4 +378,40 @@ TEST_CASE("SMS state captured before startup still boots", "[sms]")
   REQUIRE(machine.load_state_slot(0));
   machine.run_frame();
   CHECK(machine.capture_state().value() == expected);
+}
+
+TEST_CASE("SMS latches short Pause taps between fields", "[sms]")
+{
+  auto machine = make_machine();
+  auto rom = make_boot_rom();
+  // NMI vector increments B and returns, leaving the foreground loop alone.
+  rom[0x66] = 0x04;
+  rom[0x67] = 0xED;
+  rom[0x68] = 0x45;
+  REQUIRE(machine.load_rom_mem(rom));
+  machine.run_frame();
+  const auto before = machine.cpu_debug().save_snapshot().registers.b;
+  machine.set_input(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+  machine.set_input(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  machine.run_frame();
+  CHECK(machine.cpu_debug().save_snapshot().registers.b == uint8_t(before + 1));
+  CHECK_FALSE(machine.cpu_debug().save_snapshot().nmi_line);
+}
+
+TEST_CASE("SMS input publication can overlap emulation", "[sms]")
+{
+  auto machine = make_machine();
+  REQUIRE(machine.load_rom_mem(make_boot_rom()));
+  std::jthread input([&](std::stop_token stop) {
+    unsigned pressed = 0;
+    while (!stop.stop_requested()) {
+      pressed ^= 1;
+      machine.set_input(0, pressed, 0, 0, 0, pressed, 0, 0, 0, 0, 0, 0, 0);
+    }
+  });
+  for (int i = 0; i < 4; ++i)
+    machine.run_frame();
+  input.request_stop();
+  input.join();
+  CHECK(machine.frame_count() == 4);
 }

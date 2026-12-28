@@ -134,7 +134,10 @@ private:
   SmsPads m_pads;
   SmsBus m_bus;
   z80f::Z80 m_cpu;
-  std::atomic<bool> m_pause{false};
+  // A press/release between fields still raises one NMI on the CPU thread.
+  static constexpr uint8_t kPauseHeld = 1;
+  static constexpr uint8_t kPauseEdge = 2;
+  std::atomic<uint8_t> m_pause{0};
 
   t_cartinfo m_cartinfo{};
   std::array<char, 128> m_leafname{};

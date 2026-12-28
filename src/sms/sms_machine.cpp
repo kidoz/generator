@@ -283,6 +283,13 @@ void MasterSystemMachine::run_frame()
     power_on();
   }
 
+  const auto pause = m_pause.fetch_and(kPauseHeld, std::memory_order_relaxed);
+  if (pause & kPauseEdge) {
+    m_cpu.set_nmi_line(false);
+    m_cpu.set_nmi_line(true);
+  }
+  m_cpu.set_nmi_line((pause & kPauseHeld) != 0);
+
   const uint64_t start = m_vdp.frame_index();
   while (m_vdp.frame_index() == start) {
     const int used = m_cpu.step();
@@ -379,8 +386,15 @@ void MasterSystemMachine::set_input(int player, unsigned int up,
     m_pads.buttons[(size_t)player].store(buttons, std::memory_order_relaxed);
   }
   if (player == 0) {
-    m_pause.store(start != 0, std::memory_order_relaxed);
-    m_cpu.set_nmi_line(m_pause.load(std::memory_order_relaxed));
+    if (start) {
+      auto old = m_pause.load(std::memory_order_relaxed);
+      while (!(old & kPauseHeld) &&
+             !m_pause.compare_exchange_weak(old, kPauseHeld | kPauseEdge,
+                                            std::memory_order_relaxed)) {
+      }
+    } else {
+      m_pause.fetch_and(kPauseEdge, std::memory_order_relaxed);
+    }
   }
 }
 
@@ -770,7 +784,7 @@ MasterSystemMachine::load_state(std::string_view filename)
   m_cpu.load_snapshot(snapshot);
   m_cpu.set_nmi_line(false);
   m_cpu.set_int_line(m_vdp.irq());
-  m_pause.store(false, std::memory_order_relaxed);
+  m_pause.store(0, std::memory_order_relaxed);
   m_frames = frames;
   m_mclk_total = mclk;
   m_pal = pal;
