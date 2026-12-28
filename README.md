@@ -255,6 +255,10 @@ it. Older states without the `CSRM` chunk leave current SRAM untouched. A
 checkpoint made before the first frame preserves pending power-on for both
 Genesis and Master System. Running states keep the existing v3 board layout.
 
+See [verification](docs/verification.md) for cross-compiler comparisons,
+sanitizer coverage and release inventories. See [SECURITY.md](SECURITY.md)
+for private reporting guidance.
+
 During a GTK netplay match, a failed input exchange freezes emulation.
 Open Netplay and disconnect or reconnect to resume.
 
