@@ -1,5 +1,6 @@
 #include "ui_bridge.hpp"
 #include "generator_app.hpp"
+#include "main_window.hpp"
 #include "emulator_core.hpp"
 #include "screen_geometry.hpp"
 #include "audio_preferences.hpp"
@@ -26,7 +27,7 @@
 using namespace generator;
 
 // Global UI application reference
-Glib::RefPtr<GeneratorApp> g_app;
+static Glib::RefPtr<GeneratorApp> g_app;
 
 // Global emulator core instance
 std::unique_ptr<EmulatorCore> g_emulator_core;
@@ -103,6 +104,24 @@ Glib::RefPtr<Glib::Bytes> ui_take_frame(int *width, int *height)
   auto &video =
       static_cast<UiBridgeVideo &>(g_emulator_core->get_video_backend());
   return video.snapshot(width, height);
+}
+
+bool ui_poll_events()
+{
+  if (gen_quit) {
+    if (g_app) {
+      if (auto *window = g_app->get_main_window())
+        window->close();
+      g_app->quit();
+    }
+    return false;
+  }
+
+  if (g_app && g_app->get_main_window()) {
+    g_app->get_main_window()->get_input_controller().poll_sdl_events();
+  }
+
+  return true;
 }
 
 /* Path of the persisted option file; the directory is created on demand. */

@@ -2,8 +2,6 @@
 
 #include "emulator_view.hpp"
 #include "emulator_thread.hpp"
-#include "generator_app.hpp"
-#include "main_window.hpp"
 #include "screen_geometry.hpp"
 #include "ui_bridge.hpp"
 
@@ -36,20 +34,8 @@ EmulatorView::~EmulatorView()
 
 bool EmulatorView::on_poll()
 {
-  extern Glib::RefPtr<GeneratorApp> g_app;
-
-  if (gen_quit) {
-    if (g_app) {
-      if (auto *window = g_app->get_main_window())
-        window->close();
-      g_app->quit();
-    }
+  if (!ui_poll_events())
     return false;
-  }
-
-  if (g_app && g_app->get_main_window()) {
-    g_app->get_main_window()->get_input_controller().poll_sdl_events();
-  }
 
   // If a frame finished rendering, swap buffers and update texture
   if (m_emu_thread.render_complete.exchange(0) == 1) {

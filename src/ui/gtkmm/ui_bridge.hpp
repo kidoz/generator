@@ -6,6 +6,9 @@
 
 #include <glibmm/bytes.h>
 
+// Returns false when the UI is shutting down.
+bool ui_poll_events();
+
 /* Adopt the newest completed field as a private snapshot for the UI
  * thread. The data is copied under the frame lock, so the result stays
  * valid no matter how far the emulation thread runs afterwards; *width

@@ -8,8 +8,6 @@
 #include "input_preferences.hpp"
 #include "emulator_view.hpp"
 #include "emulator_thread.hpp"
-#include "generator_app.hpp"
-#include "input_controller.hpp"
 #include "ui_bridge.hpp"
 #include "screen_geometry.hpp"
 #include "platform/sdl3/audio_output.hpp"
@@ -28,11 +26,9 @@
 #include <thread>
 
 std::unique_ptr<generator::EmulatorCore> g_emulator_core;
-Glib::RefPtr<GeneratorApp> g_app;
-volatile sig_atomic_t gen_quit = 0;
-
-void InputController::poll_sdl_events()
+bool ui_poll_events()
 {
+  return true;
 }
 
 Glib::RefPtr<Glib::Bytes> ui_take_frame(int *width, int *height)
