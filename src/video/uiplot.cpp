@@ -457,7 +457,7 @@ void uiplot_scale3x_frame32(uint32 *srcdata, uint32 *dstdata,
   unsigned int x, y;
   unsigned int src_stride = src_pitch / 4; /* Convert bytes to pixels */
   uint32 *dst_line1, *dst_line2, *dst_line3;
-  uint32 A, B, C, D, E, F, G, H, I;
+  uint32 B, D, E, F, H;
   uint32 E0, E1, E2, E3, E4, E5, E6, E7, E8;
 
   for (y = 0; y < src_height; y++) {
@@ -466,26 +466,12 @@ void uiplot_scale3x_frame32(uint32 *srcdata, uint32 *dstdata,
     dst_line3 = dstdata + (y * 3 + 2) * (dst_pitch / 4);
 
     for (x = 0; x < src_width; x++) {
-      /* Get 3x3 neighborhood:
-         A B C
-         D E F
-         G H I
-      */
+      // This variant samples the center and four direct neighbors.
       E = srcdata[y * src_stride + x];
-
-      A = (y > 0 && x > 0) ? srcdata[(y - 1) * src_stride + (x - 1)] : E;
       B = (y > 0) ? srcdata[(y - 1) * src_stride + x] : E;
-      C = (y > 0 && x < src_width - 1) ? srcdata[(y - 1) * src_stride + (x + 1)]
-                                       : E;
       D = (x > 0) ? srcdata[y * src_stride + (x - 1)] : E;
       F = (x < src_width - 1) ? srcdata[y * src_stride + (x + 1)] : E;
-      G = (y < src_height - 1 && x > 0)
-              ? srcdata[(y + 1) * src_stride + (x - 1)]
-              : E;
       H = (y < src_height - 1) ? srcdata[(y + 1) * src_stride + x] : E;
-      I = (y < src_height - 1 && x < src_width - 1)
-              ? srcdata[(y + 1) * src_stride + (x + 1)]
-              : E;
 
       /* Apply Scale3x rules (simplified)
          E0 E1 E2
