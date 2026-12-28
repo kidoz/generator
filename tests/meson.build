@@ -387,7 +387,7 @@ if ui_backend == 'gtk4'
   )
   test('video_preferences', test_video_preferences,
     timeout: 30,
-    suite: 'catch2',
+    suite: ['catch2', 'gtk-display'],
     env: ['SDL_AUDIODRIVER=dummy']
   )
 endif
@@ -550,7 +550,7 @@ if enable_netplay
     )
     test('netplay_dialog', test_netplay_dialog,
       timeout: 30,
-      suite: 'catch2'
+      suite: ['catch2', 'gtk-display']
     )
   endif
   test_netplay_session = executable('test_netplay_session',
