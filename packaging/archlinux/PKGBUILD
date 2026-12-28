@@ -3,40 +3,54 @@
 pkgname=generator
 pkgver=0.60.0
 pkgrel=1
-pkgdesc="Sega Genesis/Mega Drive emulator with GTK4 UI"
+pkgdesc="Sega Genesis, Master System, Sega CD, and 32X emulator with GTK4 UI"
 arch=('x86_64')
 url="https://github.com/kidoz/generator"
 license=('GPL-2.0-or-later')
 depends=(
   'gtk4>=4.10.0'
+  'gtkmm-4.0>=4.10.0'
   'libadwaita>=1.4.0'
   'sdl3>=3.0.0'
   'libjpeg-turbo'
 )
 makedepends=(
-  'meson>=0.60.0'
+  'meson>=1.3.0'
   'ninja'
+  'cmake'
+  'catch2>=3.0.0'
+  'git'
   'gcc>=13'
 )
-optdepends=(
-  'nasm: Required for RAZE Z80 emulator (faster, x86 only)'
+source=(
+  "$pkgname::git+$url.git#tag=v$pkgver"
+  "z80f::git+https://github.com/kidoz/z80f.git#commit=665a39c82b26943df4705bb9b0505b58cc91b0ce"
+  "libchdr::git+https://github.com/rtissera/libchdr.git#commit=93d8c239ff0d4e8d7722985992649fce12d2463b"
 )
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+prepare() {
+  cd "$pkgname"
+  # Pin the Meson wrap subprojects to the sources unpacked by makepkg.
+  [[ -e subprojects/z80f ]] || ln -s "$srcdir/z80f" subprojects/z80f
+  [[ -e subprojects/libchdr ]] || ln -s "$srcdir/libchdr" subprojects/libchdr
+}
 
 build() {
-  cd "$pkgname-v$pkgver"
-  meson setup build \
-    --prefix=/usr \
-    --buildtype=release \
+  cd "$pkgname"
+  # Keep the build directory out of binary strings (libchdr uses __FILE__).
+  export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$srcdir=/usr/src/$pkgname"
+  export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$srcdir=/usr/src/$pkgname"
+  arch-meson build \
     -Dui-backend=gtk4 \
-    -Dz80-backend=cmz80
+    -Ddefault_library=static
   meson compile -C build
 }
 
 package() {
-  cd "$pkgname-v$pkgver"
-  meson install -C build --destdir "$pkgdir"
+  cd "$pkgname"
+  # Subproject files (z80f headers/static lib) are not part of this package.
+  meson install -C build --destdir "$pkgdir" --skip-subprojects='*'
 
   # Install documentation
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
