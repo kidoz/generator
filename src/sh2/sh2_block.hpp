@@ -10,6 +10,7 @@ namespace generator {
  * handler table and the portable dispatch in sh2_block.cpp, so they cannot
  * drift apart. Order matters: the multiply ops form one contiguous run and
  * the branches must come last. */
+// clang-format off
 #define SH2_BLOCK_OP_LIST(X)                                                   \
   /* stream control */                                                         \
   X(BlockEnd)                                                                  \
@@ -33,6 +34,7 @@ namespace generator {
   X(LoadIdx8) X(LoadIdx16) X(LoadIdx32) X(LoadGbr8) X(LoadGbr16) X(LoadGbr32)  \
   /* branches: each one ends a block */                                        \
   X(Bt) X(Bf) X(BtS) X(BfS) X(Bra) X(Bsr) X(Rts) X(Jmp) X(Jsr) X(Braf) X(Bsrf)
+// clang-format on
 
 enum class Sh2OpKind : uint8_t {
 #define SH2_BLOCK_OP_ENUM(name) name,

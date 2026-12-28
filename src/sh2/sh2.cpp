@@ -1382,16 +1382,16 @@ uint32_t Sh2::execute_step()
     prefetch_ahead(was_delayed ? delayed_target + 2 : instruction_pc + 6);
   uint32_t contention =
       m_address_error || accesses == 0 ? 0 : accesses - ((next_fetch & 2) == 0);
-  const bool load_use =
-      load_use_conflict(op, info.load_use_regs, m_load_destination,
-                    m_load_register);
+  const bool load_use = load_use_conflict(op, info.load_use_regs,
+                                          m_load_destination, m_load_register);
   if (load_use && contention == 0)
     contention = 1;
   else if (load_use)
     contention--;
   if (!m_address_error)
-    contention += multiplier_penalty(m_multiplier, info.multiplier,
-                        info.accesses_multiplier, m_multiplier_gap);
+    contention +=
+        multiplier_penalty(m_multiplier, info.multiplier,
+                           info.accesses_multiplier, m_multiplier_gap);
   cycles += contention;
   if (m_address_error) {
     m_load_destination = LoadNone;

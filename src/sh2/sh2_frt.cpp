@@ -177,9 +177,10 @@ void Sh2Frt::flush()
         while (ticks-- != 0) {
           tick();
           if (is_periodic_noop()) {
-            m_frc = m_ocra == 1 ? 0
-                                : static_cast<uint16_t>(
-                                      (uint32_t(m_frc) + ticks) % m_ocra);
+            m_frc =
+                m_ocra == 1
+                    ? 0
+                    : static_cast<uint16_t>((uint32_t(m_frc) + ticks) % m_ocra);
             break;
           }
         }

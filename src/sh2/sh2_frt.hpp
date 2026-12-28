@@ -57,9 +57,9 @@ public:
       const uint32_t ticks = sum >> shift;
       acc = sum & ((1u << shift) - 1u);
       if (is_periodic_noop())
-        frc = m_ocra == 1 ? 0
-                          : static_cast<uint16_t>((uint32_t(frc) + ticks) %
-                                                  m_ocra);
+        frc = m_ocra == 1
+                  ? 0
+                  : static_cast<uint16_t>((uint32_t(frc) + ticks) % m_ocra);
       else
         frc = static_cast<uint16_t>(frc + ticks);
     }

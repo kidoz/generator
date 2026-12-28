@@ -168,7 +168,7 @@ inline uint8_t loaded_destination(uint16_t op, uint8_t &reg)
 }
 
 [[gnu::noinline]] inline bool load_use_conflict_special(uint16_t op,
-                                                 uint8_t destination)
+                                                        uint8_t destination)
 {
   if (destination == LoadSr)
     return reads_t(op);
