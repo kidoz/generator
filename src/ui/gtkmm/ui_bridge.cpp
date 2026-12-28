@@ -9,12 +9,11 @@
 #include "stream_logger.hpp"
 #include "vdp_frame_renderer.hpp"
 
-#include <atomic>
-#include <cstdlib>
 #include <iostream>
 #include <mutex>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -36,27 +35,6 @@ std::unique_ptr<EmulatorCore> g_emulator_core;
 static int g_argc = 0;
 static char **g_argv = nullptr;
 
-/* Pixel buffers (geometry in screen_geometry.hpp). The bank pointers stay
- * private to this file: the emulation thread rotates them in
- * present_field() and the UI thread reads them only through
- * ui_take_frame(), which holds g_frame_mutex so a snapshot can never
- * overlap the rotation or the next field's rendering into g_newscreen. */
-static uint8_t *g_screen_buffers[3] = {nullptr, nullptr, nullptr};
-static uint8_t *g_screen0 = nullptr;
-static uint8_t *g_screen1 = nullptr;
-static uint8_t *g_newscreen = nullptr;
-static int g_whichbank = 0;
-static bool g_plotfield = true;
-
-/* Guards the bank rotation and the published field size below. Contended
- * only for the span of one memcpy out of a bank, well under a field. */
-static std::mutex g_frame_mutex;
-static int g_frame_width = 0;
-static int g_frame_height = 0;
-
-/* Audio and logging come from src/ui/common; only the video path is
-   specific to this backend, and only because of how it publishes fields. */
-
 /* Converts VDP scanlines into the fixed-stride ARGB8888 buffer GDK uploads.
    The conversion itself -- the palette cache and the opaque-alpha fixup --
    lives in the shared generator::ui::VdpFrameRenderer. */
@@ -69,90 +47,62 @@ public:
 
   void render_line(int line, std::span<const uint8_t> pixels) override
   {
-    if (!g_plotfield || !g_emulator_core)
-      return;
-
     if (line < 0 || line >= static_cast<int>(VMAXSIZE))
       return;
 
-    renderer_.render_pushed(
-        line, pixels,
-        reinterpret_cast<uint32_t *>(g_newscreen + line * HMAXSIZE * 4));
+    renderer_.render_pushed(line, pixels, back_.data() + line * HMAXSIZE);
   }
 
   void render_line_rgba(int line, std::span<const uint32_t> pixels) override
   {
-    if (!g_plotfield || !g_emulator_core)
-      return;
-
     if (line < 0 || line >= static_cast<int>(VMAXSIZE))
       return;
 
-    renderer_.render_pushed_rgba(
-        line, pixels,
-        reinterpret_cast<uint32_t *>(g_newscreen + line * HMAXSIZE * 4));
+    renderer_.render_pushed_rgba(line, pixels, back_.data() + line * HMAXSIZE);
   }
 
   void present_field() override
   {
-    /* Read the width before ending the field: end_field() resets the
-       latch, so reading it afterwards always yields 0. Always end the
-       field, even when not plotting, so the latch does not carry over
-       into the next one. */
-    const unsigned int width = renderer_.field_width();
+    const auto width = renderer_.field_width();
     const int lines = renderer_.end_field();
-
-    if (!g_plotfield)
+    if (lines == 0)
       return;
+    std::lock_guard lock(mutex_);
+    front_.swap(back_);
+    width_ = static_cast<int>(width);
+    height_ = lines;
+  }
 
-    /* Publish under the frame lock: rotate the finished field into a
-       display bank and record what it contains. Publishing only the
-       lines actually rendered keeps a field the VDP cut short from
-       showing stale rows out of the previous one. */
-    std::lock_guard<std::mutex> lock(g_frame_mutex);
-
-    int current_bank = g_whichbank;
-    int next_bank = current_bank ^ 1;
-
-    uint8_t *temp = g_newscreen;
-    if (next_bank == 0) {
-      g_newscreen = g_screen0;
-      g_screen0 = temp;
-    } else {
-      g_newscreen = g_screen1;
-      g_screen1 = temp;
-    }
-    g_whichbank = next_bank;
-
-    if (lines > 0) {
-      g_frame_width = static_cast<int>(width);
-      g_frame_height = lines;
-    }
+  Glib::RefPtr<Glib::Bytes> snapshot(int *width, int *height)
+  {
+    // Copy under the lock so the worker can reuse this buffer next field.
+    std::lock_guard lock(mutex_);
+    *width = width_;
+    *height = height_;
+    if (!height_)
+      return {};
+    return Glib::Bytes::create(front_.data(),
+                               height_ * HMAXSIZE * sizeof(uint32_t));
   }
 
 private:
   generator::ui::VdpFrameRenderer renderer_;
+  std::mutex mutex_;
+  int width_ = 0;
+  int height_ = 0;
+  std::vector<uint32_t> front_ = std::vector<uint32_t>(HMAXSIZE * VMAXSIZE);
+  std::vector<uint32_t> back_ = std::vector<uint32_t>(HMAXSIZE * VMAXSIZE);
 };
 
 Glib::RefPtr<Glib::Bytes> ui_take_frame(int *width, int *height)
 {
   *width = 0;
   *height = 0;
-
-  std::lock_guard<std::mutex> lock(g_frame_mutex);
-  if (g_frame_width <= 0 || g_frame_height <= 0)
+  if (!g_emulator_core)
     return {};
-
-  const uint8_t *bank = (g_whichbank == 0) ? g_screen0 : g_screen1;
-  if (!bank)
-    return {};
-
-  /* Glib::Bytes::create copies, so the snapshot stays coherent even after
-     the emulation thread rotates this bank back under the writer. */
-  *width = g_frame_width;
-  *height = g_frame_height;
-  return Glib::Bytes::create(bank,
-                             static_cast<gsize>(g_frame_height) * HMAXSIZE * 4);
+  auto &video =
+      static_cast<UiBridgeVideo &>(g_emulator_core->get_video_backend());
+  return video.snapshot(width, height);
 }
 
 /* Path of the persisted option file; the directory is created on demand. */
@@ -186,15 +136,6 @@ int ui_init(int argc, char *argv[])
   auto audio_settings = generator::gtkui::AudioSettings::load();
   generator::audio::SdlAudioOutput::set_controls(audio_settings.volume,
                                                  audio_settings.muted);
-
-  // Allocate pixel buffers
-  g_screen_buffers[0] = (uint8_t *)calloc(1, 4 * HMAXSIZE * VMAXSIZE);
-  g_screen_buffers[1] = (uint8_t *)calloc(1, 4 * HMAXSIZE * VMAXSIZE);
-  g_screen_buffers[2] = (uint8_t *)calloc(1, 4 * HMAXSIZE * VMAXSIZE);
-  g_screen0 = g_screen_buffers[0];
-  g_screen1 = g_screen_buffers[1];
-  g_newscreen = g_screen_buffers[2];
-
 
   return 0;
 }
@@ -236,9 +177,4 @@ void ui_final(void)
 
   g_emulator_core.reset();
   soundp_stop();
-
-  // Free buffers
-  free(g_screen_buffers[0]);
-  free(g_screen_buffers[1]);
-  free(g_screen_buffers[2]);
 }

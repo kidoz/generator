@@ -46,15 +46,16 @@ EmulatorView::~EmulatorView() = default;
 
 bool EmulatorView::pump()
 {
-  if (!g_frames.acquire())
+  auto *frames = frame_buffer();
+  if (!frames || !frames->acquire())
     return false;
 
-  const int width = g_frames.width();
-  const int height = g_frames.height();
+  const int width = frames->width();
+  const int height = frames->height();
   if (width <= 0 || height <= 0)
     return false;
 
-  screen_->update_pixel_buffer(g_frames.pixels(), width, height);
+  screen_->update_pixel_buffer(frames->pixels(), width, height);
   frames_since_sample_.fetch_add(1, std::memory_order_relaxed);
   return true;
 }

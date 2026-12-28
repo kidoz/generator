@@ -22,7 +22,6 @@
 namespace generator::nkui {
 
 std::unique_ptr<EmulatorCore> g_emulator_core;
-FrameBuffer g_frames;
 std::string g_startup_rom;
 
 namespace {
@@ -80,7 +79,7 @@ public:
     const int width = static_cast<int>(std::min<std::size_t>(
         pixels.size(), generator::ui::VdpFrameRenderer::kMaxWidth));
 
-    uint32_t *dest = g_frames.row(line, width);
+    uint32_t *dest = frames_.row(line, width);
     if (dest == nullptr)
       return;
 
@@ -95,7 +94,7 @@ public:
     const int width = static_cast<int>(std::min<std::size_t>(
         pixels.size(), generator::ui::VdpFrameRenderer::kMaxWidth));
 
-    uint32_t *dest = g_frames.row(line, width);
+    uint32_t *dest = frames_.row(line, width);
     if (dest == nullptr)
       return;
 
@@ -110,14 +109,25 @@ public:
     const int lines = renderer_.end_field();
 
     if (width > 0 && lines > 0)
-      g_frames.publish(static_cast<int>(width), lines);
+      frames_.publish(static_cast<int>(width), lines);
   }
+
+  FrameBuffer frames_;
 
 private:
   generator::ui::VdpFrameRenderer renderer_;
 };
 
 }  // namespace
+
+FrameBuffer *frame_buffer()
+{
+  if (!g_emulator_core)
+    return nullptr;
+  auto &video =
+      static_cast<NodalkitVideo &>(g_emulator_core->get_video_backend());
+  return &video.frames_;
+}
 
 }  // namespace generator::nkui
 

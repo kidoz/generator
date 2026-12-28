@@ -20,7 +20,7 @@ namespace nkui {
 extern std::unique_ptr<EmulatorCore> g_emulator_core;
 
 /* The completed fields the emulation thread hands to the UI thread. */
-extern FrameBuffer g_frames;
+FrameBuffer *frame_buffer();
 
 /* ROM named on the command line, empty when none was given. Parsed in
  * ui_init() because the verbosity flag beside it has to take effect before
