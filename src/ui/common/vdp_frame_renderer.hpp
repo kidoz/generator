@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "machine.h"
+#include "uiplot_cram.h"
 
 #include <cstdint>
 #include <span>
@@ -25,13 +25,18 @@ namespace generator::ui {
  *
  *     const int lines = renderer.end_field();
  *
- * The renderer holds the scratch line buffer, so each backend needs one
+ * The renderer holds the palette, so each backend needs one
  * instance and must not share it across threads. */
 class VdpFrameRenderer {
 public:
   /* A Mega Drive field is at most 320 visible pixels wide (H40); H32 mode
    * narrows it to 256. */
   static constexpr unsigned int kMaxWidth = 320;
+
+  void set_palette(std::span<const uint16_t, 64> cram)
+  {
+    palette_.update(cram);
+  }
 
   /* Convert one pushed scanline into `dest`, which must have room for
    * field_width() pixels. Bits 24-31 are forced opaque: the uiplot palette
@@ -60,7 +65,7 @@ public:
   }
 
 private:
-  uint8 gfx_[kMaxWidth] = {};
+  VdpPalette palette_;
   unsigned int field_width_ = 0;
   int field_lines_ = 0;
 };

@@ -21,7 +21,6 @@
 #include "generator.h"
 #include "gtkopts.h"
 #include "ui.h"
-#include "uiplot.h"
 #include "gensoundp.h"
 #include "initcart.h"
 
@@ -63,6 +62,11 @@ static int g_frame_height = 0;
    lives in the shared generator::ui::VdpFrameRenderer. */
 class UiBridgeVideo : public IVideoBackend {
 public:
+  void set_palette(std::span<const uint16_t, 64> cram) override
+  {
+    renderer_.set_palette(cram);
+  }
+
   void render_line(int line, std::span<const uint8_t> pixels) override
   {
     if (!g_plotfield || !g_emulator_core)
@@ -191,8 +195,6 @@ int ui_init(int argc, char *argv[])
   g_screen1 = g_screen_buffers[1];
   g_newscreen = g_screen_buffers[2];
 
-  uiplot_setshifts(16, 8, 0);
-  uiplot_setmasks(0x00FF0000, 0x0000FF00, 0x000000FF);
 
   return 0;
 }

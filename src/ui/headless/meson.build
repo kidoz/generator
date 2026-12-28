@@ -7,13 +7,9 @@ headless_sources = files(
 )
 
 # generator.cpp is compiled with GENERATOR_LIB_ONLY for its process-wide
-# globals (main_headless.cpp brings its own main()). The CRAM snapshot the
-# core publishes comes along for the shared palette cache; the headless
-# video backend hashes paletted lines and never converts them, so nothing
-# else from the video subsystem is needed.
+# globals (main_headless.cpp brings its own main()).
 headless_common_sources = [
   files('../../app/generator.cpp'),
-  files('../../video/uiplot_cram.cpp'),
   util_sources
 ]
 

@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <errno.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -73,21 +74,21 @@ static struct {
 /*** Video Backend — receives pushed scanlines ***/
 class ConsoleVideo : public generator::IVideoBackend {
 public:
+  void set_palette(std::span<const uint16_t, 64> cram) override
+  {
+    palette_.update16(cram, uip_info.redshift, uip_info.greenshift,
+                      uip_info.blueshift, uip_info.greenmask == 0x07E0 ? 6 : 5);
+  }
+
   void render_line(int line, std::span<const uint8_t> pixels) override
   {
     if (line < 0 || line >= 240 || pixels.empty()) {
       return;
     }
-    /* Convert paletted line to 16-bit through uiplot */
-    static uint8_t linebuf[320];
-    const unsigned int n =
-        std::min((unsigned int)pixels.size(), (unsigned int)sizeof(linebuf));
-    memcpy(linebuf, pixels.data(), n);
-    for (unsigned int x = n; x < 320; x++) {
-      linebuf[x] = 0;
-    }
-    uiplot_checkpalcache(0);
-    uiplot_convertdata16(linebuf, gfx_ + line * 320, 320);
+    uint8_t linebuf[320]{};
+    std::copy_n(pixels.begin(), std::min(pixels.size(), sizeof(linebuf)),
+                linebuf);
+    palette_.convert(linebuf, gfx_ + line * 320);
     lines_rendered_ = line + 1;
   }
 
@@ -137,6 +138,7 @@ public:
   }
 
 private:
+  generator::ui::VdpPalette palette_;
   uint16_t gfx_[320 * 240] = {};
   int lines_rendered_ = 0;
 };
@@ -245,8 +247,6 @@ int ui_init(int argc, char *argv[])
     fprintf(stderr, "uip_vgamode failed\n");
     return -1;
   }
-  uiplot_setshifts(uip_info.redshift, uip_info.greenshift, uip_info.blueshift);
-  uiplot_setmasks(uip_info.redmask, uip_info.greenmask, uip_info.bluemask);
 
   return 0;
 }

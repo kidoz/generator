@@ -13,7 +13,6 @@
 #include "gensoundp.h"
 #include "initcart.h"
 #include "ui.h"
-#include "uiplot.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -68,6 +67,11 @@ std::string parse_arguments(int argc, char **argv)
  * routes the rows into the frame buffer and publishes completed fields. */
 class NodalkitVideo : public IVideoBackend {
 public:
+  void set_palette(std::span<const uint16_t, 64> cram) override
+  {
+    renderer_.set_palette(cram);
+  }
+
   void render_line(int line, std::span<const uint8_t> pixels) override
   {
     if (line < 0 || pixels.empty())
@@ -124,11 +128,6 @@ int ui_init(int argc, char *argv[])
   /* Parsed here rather than in the app controller: the verbosity flag has
    * to be in place before EmulatorCore initialises the subsystems. */
   generator::nkui::g_startup_rom = generator::nkui::parse_arguments(argc, argv);
-
-  /* ARGB8888: NodalKit's ImageNode reads alpha from bits 24-31, red from
-   * 16-23, green from 8-15 and blue from 0-7. */
-  uiplot_setshifts(16, 8, 0);
-  uiplot_setmasks(0x00FF0000, 0x0000FF00, 0x000000FF);
 
   return 0;
 }

@@ -41,9 +41,7 @@ test('z80f_core_smoke', test_z80f_core,
 )
 
 # Shared UI backend adapter tests: the paletted-scanline -> ARGB8888
-# conversion the windowed backends share. uiplot reads its palette through
-# the CRAM snapshot, so the test publishes one instead of standing up a
-# machine.
+# conversion the windowed backends share, using renderer-owned palettes.
 ui_common_inc_test = include_directories('../include/generator',
                                         '../src/ui/common', '../src/video')
 
@@ -81,13 +79,12 @@ test('state_v3_framing', test_state_v3,
 )
 
 # Cartridge loading integration: format normalization and cold replacement
-# exercise the complete Machine, with only the UI palette snapshot shim added.
+# exercise the complete Machine, with null output backends.
 machine_test_inc = include_directories('../include/generator', '../src',
                                      '../src/core')
 
 test_rom_loading = executable('test_rom_loading',
   'test_rom_loading.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -102,7 +99,6 @@ test('rom_loading', test_rom_loading,
 # Media detection and public core loading API.
 test_media = executable('test_media',
   'test_media.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -117,7 +113,6 @@ test('media', test_media,
 # Sega CD CUE/BIN layout, sector access, identity, and firmware validation.
 test_sega_cd = executable('test_sega_cd',
   'test_sega_cd.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -132,7 +127,6 @@ test('sega_cd_media', test_sega_cd,
 # Synthetic CHDv5 images: track padding, gaps, CD-DA, and public core loading.
 test_sega_cd_chd = executable('test_sega_cd_chd',
   'test_sega_cd_chd.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -161,7 +155,6 @@ test('sega_cd_sub_cpu', test_sega_cd_sub_cpu,
 # Sega CD RAM/register map and synthetic dual-CPU BIOS integration.
 test_sega_cd_machine = executable('test_sega_cd_machine',
   'test_sega_cd_machine.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -218,7 +211,6 @@ test('sega_cd_asic', test_sega_cd_asic,
 # Sega CD PCM, CD-DA, and Machine mixer integration.
 test_sega_cd_audio = executable('test_sega_cd_audio',
   'test_sega_cd_audio.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -233,7 +225,6 @@ test('sega_cd_audio', test_sega_cd_audio,
 # Sega CD device state serialization, identity, and deterministic restore.
 test_sega_cd_state = executable('test_sega_cd_state',
   'test_sega_cd_state.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -285,7 +276,6 @@ test('sh2_block_opcodes', test_sh2_block,
 # 32X adapter buses and synthetic one-SH-2 boot/media integration.
 test_x32 = executable('test_x32',
   'test_x32.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -300,7 +290,6 @@ test('x32', test_x32,
 # Master System cartridge, machine, video, input, and persistence.
 test_sms = executable('test_sms',
   'test_sms.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -316,7 +305,6 @@ test('sms', test_sms,
 # must match the original blob byte-for-byte.
 test_state_machine = executable('test_state_machine',
   'test_state_machine.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -332,7 +320,6 @@ if ui_backend == 'gtk4'
   test_firmware_preferences = executable('test_firmware_preferences',
     'test_firmware_preferences.cpp',
     '../src/ui/gtkmm/firmware_preferences.cpp',
-    '../src/video/uiplot_cram.cpp',
     include_directories: [machine_test_inc, include_directories('../src/ui/gtkmm')],
     dependencies: [catch2_dep, core_dep, z80f_dep, gtkopts_dep],
     build_by_default: false
@@ -370,7 +357,6 @@ if ui_backend == 'gtk4'
   video_presentation_test_sources = files(
     '../src/ui/gtkmm/video_presentation.cpp',
     '../src/video/uiplot.cpp',
-    '../src/video/uiplot_cram.cpp'
   )
   test_video_presentation = executable('test_video_presentation',
     'test_video_presentation.cpp',
@@ -412,7 +398,6 @@ test_emulator_thread = executable('test_emulator_thread',
   '../src/ui/nodalkit/emulator_thread.cpp',
   '../src/ui/gtkmm/emulator_thread.cpp',
   '../src/ui/headless/soundp_null.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc, include_directories('../src/ui/gtkmm')],
   dependencies: [catch2_dep, core_dep, z80f_dep, dependency('threads')],
   build_by_default: false
@@ -426,7 +411,6 @@ test('emulator_thread', test_emulator_thread,
 # chip data/ctrl registers, driven through the debug IO seam.
 test_io_ports = executable('test_io_ports',
   'test_io_ports.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [machine_test_inc],
   dependencies: [catch2_dep, core_dep, z80f_dep],
   override_options: ['cpp_std=c++23'],
@@ -449,7 +433,6 @@ test_m68k = executable('test_m68k',
   '../src/bus/m68k_bus.cpp',
   '../src/vdp/vdp.cpp',
   '../src/vdp/vdp_render.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [m68k_test_inc],
   dependencies: [catch2_dep],
   override_options: ['cpp_std=c++23'],
@@ -470,7 +453,6 @@ test_m68k_opcode_table = executable('test_m68k_opcode_table',
   '../src/bus/m68k_bus.cpp',
   '../src/vdp/vdp.cpp',
   '../src/vdp/vdp_render.cpp',
-  '../src/video/uiplot_cram.cpp',
   include_directories: [m68k_test_inc],
   dependencies: [catch2_dep],
   override_options: ['cpp_std=c++23'],
@@ -562,7 +544,6 @@ if enable_netplay
       '../src/ui/gtkmm/netplay_session.cpp',
       '../src/ui/gtkmm/emulator_thread.cpp',
       '../src/ui/headless/soundp_null.cpp',
-      '../src/video/uiplot_cram.cpp',
       include_directories: [machine_test_inc, include_directories('../src/ui/gtkmm')],
       dependencies: [catch2_dep, core_dep, z80f_dep, gtkmm_dep, network_dep, dependency('threads')],
       build_by_default: false

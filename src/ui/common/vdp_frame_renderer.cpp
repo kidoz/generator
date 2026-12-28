@@ -3,8 +3,6 @@
 
 #include "vdp_frame_renderer.hpp"
 
-#include "uiplot.h"
-
 #include <algorithm>
 
 namespace generator::ui {
@@ -18,11 +16,7 @@ void VdpFrameRenderer::render_pushed(int line, std::span<const uint8_t> pixels,
   field_width_ = std::min<unsigned int>(kMaxWidth, (unsigned int)pixels.size());
   field_lines_ = std::max(field_lines_, line + 1);
 
-  std::copy_n(pixels.begin(), field_width_, gfx_);
-
-  uiplot_checkpalcache(0);
-  uiplot_convertdata32(gfx_, dest, field_width_);
-
+  palette_.convert(pixels.first(field_width_), dest);
   for (unsigned int x = 0; x < field_width_; x++)
     dest[x] |= 0xFF000000U;
 }

@@ -21,7 +21,6 @@
 /* Per-frame canonical state fingerprints. */
 #include "state_v3.hpp"
 
-#include "uiplot_cram.h"
 
 /* Version info */
 #ifndef VERSION
@@ -197,7 +196,14 @@ public:
  * so both encodings are host-endian independent. The hashed stream is line
  * index (u32 LE) + encoded line bytes, then field index per present_field. */
 class CapturingVideo : public IVideoBackend {
+  std::array<uint16_t, 64> m_cram{};
+
 public:
+  void set_palette(std::span<const uint16_t, 64> cram) override
+  {
+    std::ranges::copy(cram, m_cram.begin());
+  }
+
   void render_line(int line, std::span<const uint8_t> pixels) override
   {
     if (line < 0 || pixels.empty()) {
@@ -244,7 +250,7 @@ public:
       std::snprintf(path, sizeof(path), "%s_%u.ppm", m_dump_prefix, m_frames);
       std::FILE *f = std::fopen(path, "wb");
       if (f) {
-        const uint16_t *cram = uiplot_cram_ptr();
+        const auto &cram = m_cram;
         std::fprintf(f, "P6\n320 240\n255\n");
         for (std::size_t i = 0; i < 320u * 240; i++) {
           unsigned char rgb[3];

@@ -12,6 +12,9 @@ class IVideoBackend {
 public:
     virtual ~IVideoBackend() = default;
 
+    // Called before indexed lines. Copy any colors needed after this call.
+    virtual void set_palette(std::span<const uint16_t, 64>) {}
+
     /*
      * Render a single scanline to the backend's internal buffer.
      * line is the scanline number (0 to vislines-1).

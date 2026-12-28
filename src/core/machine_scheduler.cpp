@@ -3,7 +3,6 @@
 #include "segacd/sega_cd.hpp"
 #include "x32/x32.hpp"
 #include "gensoundp.h" /* SOUND_SAMPLERATE */
-#include "uiplot_cram.h"
 #include <algorithm>
 
 namespace generator {
@@ -66,9 +65,6 @@ void Machine::run_frame()
 void Machine::finish_frame_video()
 {
   flush_x32();
-  /* Publish the CRAM snapshot for uiplot's palette cache */
-  uiplot_set_cram(m_vdp.cram(), m_vdp.cram_dirty());
-
   const int height = (int)m_vdp.visible_lines();
   /* Only the cells the VDP is actually displaying: the line buffer is
    * always allocated for H40, so handing the backend its full width pads
@@ -76,6 +72,8 @@ void Machine::finish_frame_video()
    * sitting against the left edge. */
   const std::size_t width = m_vdp.visible_width();
   const bool composite_x32 = m_x32 && !m_x32->video_blank();
+  if (!composite_x32)
+    m_video->set_palette(std::span<const uint16_t, 64>(m_vdp.cram(), 64));
   for (int line = 0; line < height; line++) {
     const std::span<const uint8_t> md_pixels(m_vdp.line_pixels((uint32_t)line),
                                              width);
