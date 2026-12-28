@@ -4,7 +4,9 @@
 # itself is reached only through EmulatorCore (core_dep -> gen_accurate).
 
 main_core_sources = files(
-  'generator.cpp'
+  'generator.cpp',
+  '../ui/common/shutdown.cpp',
+  '../ui/common/shutdown.hpp'
 )
 
 build_deps = [

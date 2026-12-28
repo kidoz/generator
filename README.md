@@ -245,6 +245,10 @@ A failed write leaves the cartridge loaded so the caller can retry
 If an existing battery file cannot be read or has the wrong size, loading
 stops. Back up the file before repairing it or moving it aside.
 
+On shutdown, the interactive frontends offer a retry if the final battery
+write fails. If the dialog cannot open, the error goes to stderr and the
+process exits with a failure status. Headless runs also report write failures.
+
 During a GTK netplay match, a failed input exchange freezes emulation.
 Open Netplay and disconnect or reconnect to resume.
 

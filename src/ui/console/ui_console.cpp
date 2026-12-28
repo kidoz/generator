@@ -30,6 +30,7 @@
 #include "field_timing.h"
 #include "generator.h"
 #include "sdl_audio_backend.hpp"
+#include "shutdown.hpp"
 
 #include "gensoundp.h"
 
@@ -354,16 +355,12 @@ int ui_loop(void)
     fprintf(stderr, "Average: %.1f frames/sec\n", frame / elapsed);
   }
 
-  return 0;
+  return !console_core || generator::ui::finish_session(*console_core) ? 0 : 1;
 }
 
 void ui_final(void)
 {
-  if (console_core) {
-    console_core->audio_stop();
-    console_core.reset();
-  }
-  soundp_stop();
+  console_core.reset();
   uip_textmode();
   SDL_Quit();
 }
@@ -396,8 +393,8 @@ void ui_create_core(void)
 void ui_destroy_core(void)
 {
   if (console_core) {
-    console_core->audio_stop();
-    console_core.reset();
+    if (generator::ui::finish_session(*console_core))
+      console_core.reset();
   }
 }
 

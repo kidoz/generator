@@ -7,6 +7,7 @@
 #include "platform/sdl3/audio_output.hpp"
 
 #include "sdl_audio_backend.hpp"
+#include "shutdown.hpp"
 #include "stream_logger.hpp"
 #include "vdp_frame_renderer.hpp"
 
@@ -184,7 +185,9 @@ int ui_loop(void)
   }
 
   g_app = GeneratorApp::create();
-  return g_app->run(g_argc, g_argv);
+  const int status = g_app->run(g_argc, g_argv);
+  g_app->get_emulator_thread().stop();
+  return generator::ui::finish_session(*g_emulator_core) ? status : 1;
 }
 
 /* ui_err comes from src/ui/common/ui_error.cpp. */
@@ -195,5 +198,4 @@ void ui_final(void)
   gtkopts_save(gtkopts_conf_path().c_str());
 
   g_emulator_core.reset();
-  soundp_stop();
 }

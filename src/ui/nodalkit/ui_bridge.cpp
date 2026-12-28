@@ -6,6 +6,7 @@
 
 #include "emulator_core.hpp"
 #include "sdl_audio_backend.hpp"
+#include "shutdown.hpp"
 #include "stream_logger.hpp"
 #include "vdp_frame_renderer.hpp"
 
@@ -178,8 +179,7 @@ int ui_loop(void)
     status = app.run();
   }
 
-  ui_final();
-  return status;
+  return generator::ui::finish_session(*g_emulator_core) ? status : 1;
 }
 
 /* ui_err comes from src/ui/common/ui_error.cpp. */
@@ -189,5 +189,4 @@ int ui_loop(void)
 void ui_final(void)
 {
   generator::nkui::g_emulator_core.reset();
-  soundp_stop();
 }

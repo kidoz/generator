@@ -3,6 +3,7 @@
 #include "core/machine.hpp"
 #include "core/state_files.hpp"
 #include "emulator_core.hpp"
+#include "ui/common/shutdown.hpp"
 
 #include "gensoundp.h"
 
@@ -747,8 +748,16 @@ TEST_CASE("Failed battery writes preserve the active cartridge until retry",
   CHECK(core.rom_loaded());
   CHECK(core.media_info().system == SystemKind::MegaDrive);
   CHECK_FALSE(core.load_rom_mem(make_rom(0x4000, 0x200)));
-  fs::rename(path, dir / "blocked");
-  REQUIRE(core.unload_rom());
+  CHECK_FALSE(ui::unload_for_shutdown(core, [](StateError) { return false; }));
+  REQUIRE(core.rom_loaded());
+  int retries = 0;
+  REQUIRE(ui::unload_for_shutdown(core, [&](StateError error) {
+    CHECK(error == StateError::Io);
+    CHECK(core.rom_loaded());
+    fs::rename(path, dir / "blocked");
+    return ++retries == 1;
+  }));
+  CHECK(retries == 1);
   CHECK_FALSE(core.rom_loaded());
   auto restored = make_machine();
   REQUIRE(restored.load_rom_mem(rom));

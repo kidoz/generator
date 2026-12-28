@@ -877,6 +877,11 @@ int main(int argc, char *argv[])
       if (!quiet_mode)
         printf("State saved to: %s\n", save_state_file);
     }
+    if (auto result = core->unload_rom(); !result) {
+      std::cerr << "Could not save battery RAM: "
+                << state_error_message(result.error()) << "\n";
+      return 1;
+    }
   } catch (const std::exception &e) {
     std::cerr << "Fatal error: " << e.what() << "\n";
     return 1;
